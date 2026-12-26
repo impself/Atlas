@@ -1,0 +1,43 @@
+[package]
+name = "atlas"
+version = "0.1.0"
+description = "Local-first personal engineering & project asset manager"
+authors = ["Atlas Contributors"]
+edition = "2024"
+rust-version = "1.96"
+
+[lib]
+name = "atlas_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# 桌面容器与官方插件。protocol-asset 用于安全加载 $APPDATA/assets/ 下的本地图片
+tauri = { version = "2", features = ["protocol-asset"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+
+# 强类型 IPC：三者是配套版本，必须用 = 精确锁定（tauri-specta 清单硬性要求同版本的 specta）
+# uuid1 / chrono04：让 Uuid 与 DateTime 字段能被导出为 TS 类型（特性名以 specta 清单为准）
+specta = { version = "=2.0.0-rc.29", features = ["uuid1", "chrono04"] }
+specta-typescript = "=0.0.16"
+tauri-specta = { version = "=2.0.0-rc.30", features = ["typescript"] }
+
+# 存储底座：rusqlite 必须与 r2d2_sqlite / rusqlite_migration 依赖的 0.43 对齐，否则会出现两份 rusqlite
+rusqlite = { version = "0.43", features = ["bundled", "backup"] }
+r2d2 = "0.8"
+r2d2_sqlite = "0.38"
+rusqlite_migration = "2"
+
+# 通用基础
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v7", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+sha2 = "0.11"
+hex = "0.4"
+# 默认特性会拉进 zstd/bzip2/lzma 等重型压缩，备份归档只需 deflate（纯 Rust）
+zip = { version = "9", default-features = false, features = ["deflate"] }
+thiserror = "2"
