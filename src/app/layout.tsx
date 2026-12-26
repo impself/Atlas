@@ -1,9 +1,19 @@
-import { useEffect } from "react";
-import { NavLink, Outlet } from "react-router-dom";
-import { Bug, FolderKanban, Layers, PanelLeft, Settings } from "lucide-react";
+import { useEffect, useMemo } from "react";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import {
+  Bug,
+  FolderKanban,
+  Layers,
+  PanelLeft,
+  Pin,
+  Search,
+  Settings,
+} from "lucide-react";
+import { CommandPalette } from "@/components/command-palette/command-palette";
 import { Button } from "@/components/ui/button";
+import { useProjects } from "@/features/projects/api";
 import { cn } from "@/lib/utils";
-import { useUiStore } from "@/stores/ui";
+import { applyTheme, useUiStore } from "@/stores/ui";
 import { useCloseGuard } from "./close-guard";
 
 /** 一级导航。 */
@@ -14,29 +24,59 @@ const NAV_ITEMS = [
 ] as const;
 
 /**
- * 三段式工作台的左侧导航与主内容区：220px、可用 Ctrl/Cmd + \ 折叠。
- * 右侧抽屉在后续步骤由各功能页自行渲染。
+ * 三段式工作台的左侧导航与主内容区：220px、可用 Cmd/Ctrl + \ 折叠。
+ * 顶部提供 Cmd/Ctrl + K 搜索触发，中部提供置顶/进行中项目快捷直达。
  */
 export function AppShell() {
+  const navigate = useNavigate();
+  const location = useLocation();
   const collapsed = useUiStore((state) => state.sidebarCollapsed);
   const toggleSidebar = useUiStore((state) => state.toggleSidebar);
+  const setCommandPaletteOpen = useUiStore((state) => state.setCommandPaletteOpen);
+  const theme = useUiStore((state) => state.theme);
+  const projects = useProjects();
+
   useCloseGuard();
 
   useEffect(() => {
-    // Ctrl/Cmd + \ 折叠或展开侧边栏
+    if (theme !== "system") {
+      return;
+    }
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const listener = () => applyTheme("system");
+    media.addEventListener("change", listener);
+    return () => media.removeEventListener("change", listener);
+  }, [theme]);
+
+  const quickProjects = useMemo(
+    () =>
+      (projects.data ?? [])
+        .filter((p) => p.pinned || p.status === "active")
+        .slice(0, 8),
+    [projects.data],
+  );
+
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "\\" && (event.ctrlKey || event.metaKey)) {
         event.preventDefault();
         toggleSidebar();
+      } else if (event.key.toLowerCase() === "n" && (event.ctrlKey || event.metaKey)) {
+        event.preventDefault();
+        if (location.pathname.startsWith("/pitfalls")) {
+          setCommandPaletteOpen(true);
+        } else {
+          navigate("/projects");
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [toggleSidebar]);
+  }, [location.pathname, navigate, setCommandPaletteOpen, toggleSidebar]);
 
   const linkClass = ({ isActive }: { isActive: boolean }) =>
     cn(
-      "flex items-center gap-3 rounded-md px-3 py-2 text-sm text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+      "flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
       isActive && "bg-sidebar-accent font-medium text-sidebar-accent-foreground",
       collapsed && "justify-center px-0",
     );
@@ -62,7 +102,26 @@ export function AppShell() {
           </Button>
         </div>
 
-        <nav className="flex flex-1 flex-col gap-1 p-2">
+        <div className="p-2 pb-1">
+          <Button
+            type="button"
+            variant="outline"
+            size={collapsed ? "icon-sm" : "sm"}
+            onClick={() => setCommandPaletteOpen(true)}
+            title="全局搜索与命令（Cmd/Ctrl + K）"
+            className={cn("w-full justify-start text-xs text-muted-foreground", collapsed && "justify-center px-0")}
+          >
+            <Search className="size-3.5 shrink-0" />
+            {!collapsed && (
+              <>
+                <span className="flex-1 text-left">搜索 / 命令…</span>
+                <kbd className="rounded bg-muted px-1 py-0.5 text-[10px]">⌘K</kbd>
+              </>
+            )}
+          </Button>
+        </div>
+
+        <nav className="flex flex-col gap-0.5 px-2 py-1">
           {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
             <NavLink key={to} to={to} title={label} className={linkClass}>
               <Icon className="size-4 shrink-0" />
@@ -70,6 +129,33 @@ export function AppShell() {
             </NavLink>
           ))}
         </nav>
+
+        {!collapsed && quickProjects.length > 0 && (
+          <div className="mt-2 flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto border-t px-2 pt-3">
+            <span className="px-2 text-[11px] font-medium text-muted-foreground">置顶 / 进行中</span>
+            {quickProjects.map((project) => (
+              <NavLink
+                key={project.id}
+                to={`/projects/${project.id}`}
+                title={project.name}
+                className={({ isActive }) =>
+                  cn(
+                    "flex items-center gap-2 rounded-md px-2.5 py-1 text-xs text-sidebar-foreground/75 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+                    isActive && "bg-sidebar-accent font-medium text-sidebar-accent-foreground",
+                  )
+                }
+              >
+                {project.pinned ? (
+                  <Pin className="size-3 shrink-0 text-amber-500" />
+                ) : (
+                  <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" />
+                )}
+                <span className="truncate">{project.name}</span>
+              </NavLink>
+            ))}
+          </div>
+        )}
+        {(collapsed || quickProjects.length === 0) && <div className="flex-1" />}
 
         <div className="border-t p-2">
           <NavLink to="/settings" title="数据备份与设置" className={linkClass}>
@@ -82,6 +168,8 @@ export function AppShell() {
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <Outlet />
       </main>
+
+      <CommandPalette />
     </div>
   );
 }

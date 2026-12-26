@@ -4,4 +4,12 @@
 //! `Into<InvokeError>` 转换，而 `AppError` 派生了 `Serialize`，所以这里不需要手写转换；
 //! 再写一份会与 Tauri 的通用实现冲突（E0119）。
 
+pub mod asset;
+pub mod backup;
+pub mod decision;
+pub mod export;
+pub mod harvest;
+pub mod pitfall;
 pub mod project;
+pub mod search;
+pub mod skill;

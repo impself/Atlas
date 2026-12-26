@@ -9,6 +9,19 @@ pub enum DomainEvent {
     ProjectCreated { id: String },
     ProjectUpdated { id: String },
     ProjectDeleted { id: String },
+    SkillCreated { id: String },
+    SkillUpdated { id: String },
+    SkillMerged { from_id: String, to_id: String },
+    SkillDeleted { id: String },
+    PitfallCreated { id: String },
+    PitfallUpdated { id: String },
+    PitfallDeleted { id: String },
+    DecisionCreated { id: String },
+    DecisionUpdated { id: String },
+    DecisionDeleted { id: String },
+    HarvestCreated { id: String },
+    HarvestUpdated { id: String },
+    HarvestDeleted { id: String },
 }
 
 type Subscriber = Arc<dyn Fn(&DomainEvent) + Send + Sync>;
@@ -63,7 +76,20 @@ mod tests {
             move |event: &DomainEvent| {
                 let (DomainEvent::ProjectCreated { id }
                 | DomainEvent::ProjectUpdated { id }
-                | DomainEvent::ProjectDeleted { id }) = event;
+                | DomainEvent::ProjectDeleted { id }
+                | DomainEvent::SkillCreated { id }
+                | DomainEvent::SkillUpdated { id }
+                | DomainEvent::SkillDeleted { id }
+                | DomainEvent::PitfallCreated { id }
+                | DomainEvent::PitfallUpdated { id }
+                | DomainEvent::PitfallDeleted { id }
+                | DomainEvent::DecisionCreated { id }
+                | DomainEvent::DecisionUpdated { id }
+                | DomainEvent::DecisionDeleted { id }
+                | DomainEvent::HarvestCreated { id }
+                | DomainEvent::HarvestUpdated { id }
+                | DomainEvent::HarvestDeleted { id }
+                | DomainEvent::SkillMerged { to_id: id, .. }) = event;
                 sink.lock().unwrap().push(id.clone());
             }
         };

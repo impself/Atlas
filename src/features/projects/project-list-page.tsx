@@ -1,90 +1,448 @@
 import { useState, type FormEvent } from "react";
-import { FolderKanban, Plus } from "lucide-react";
+import { Link } from "react-router-dom";
+import {
+  Bug,
+  FolderKanban,
+  GitBranch,
+  LayoutGrid,
+  List,
+  Pin,
+  Plus,
+  Sparkles,
+} from "lucide-react";
+import type { ProjectKind, ProjectSort, ProjectStatus } from "@/bindings";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { useSkills } from "@/features/skills/api";
 import { toIpcError } from "@/lib/ipc";
-import { useCreateProject, useProjects } from "./api";
+import { formatShortDate, SELECT_CLASS } from "@/lib/labels";
+import { useCreateProject, useProjectCards, useUpdateProject } from "./api";
 import { PROJECT_KIND_LABELS, PROJECT_STATUS_LABELS } from "./project-labels";
 
-/** 项目档案列表页：顶部单框极速新建，下方卡片网格。 */
+type ViewMode = "grid" | "list";
+
+/** 项目档案列表页：卡片网格/紧凑列表切换、多维筛选栏、置顶管理与极速新建。 */
 export function ProjectListPage() {
-  const projects = useProjects();
-  const createProject = useCreateProject();
-  const [name, setName] = useState("");
+  const [view, setView] = useState<ViewMode>("grid");
+  const [statusFilter, setStatusFilter] = useState<ProjectStatus | "">("");
+  const [kindFilter, setKindFilter] = useState<ProjectKind | "">("");
+  const [skillFilter, setSkillFilter] = useState<string>("");
+  const [sort, setSort] = useState<ProjectSort>("updated_desc");
+  const [quickName, setQuickName] = useState("");
+  const [dialogOpen, setDialogOpen] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  const submit = async (event: FormEvent) => {
+  const [newName, setNewName] = useState("");
+  const [newSummary, setNewSummary] = useState("");
+  const [newStatus, setNewStatus] = useState<ProjectStatus>("active");
+  const [newKind, setNewKind] = useState<ProjectKind>("personal");
+
+  const skills = useSkills();
+  const cards = useProjectCards({
+    status: statusFilter === "" ? null : statusFilter,
+    kind: kindFilter === "" ? null : kindFilter,
+    skill_id: skillFilter === "" ? null : skillFilter,
+    sort,
+  });
+  const createProject = useCreateProject();
+  const updateProject = useUpdateProject();
+
+  const submitQuick = async (event: FormEvent) => {
     event.preventDefault();
-    const trimmed = name.trim();
+    const trimmed = quickName.trim();
     if (trimmed === "" || createProject.isPending) {
       return;
     }
     try {
       await createProject.mutateAsync({ name: trimmed });
-      setName("");
+      setQuickName("");
       setFormError(null);
     } catch (err: unknown) {
       setFormError(toIpcError(err).message);
     }
   };
 
+  const submitDialog = async (event: FormEvent) => {
+    event.preventDefault();
+    const trimmed = newName.trim();
+    if (trimmed === "" || createProject.isPending) {
+      return;
+    }
+    try {
+      await createProject.mutateAsync({
+        name: trimmed,
+        summary: newSummary.trim(),
+        status: newStatus,
+        kind: newKind,
+      });
+      setNewName("");
+      setNewSummary("");
+      setDialogOpen(false);
+      setFormError(null);
+    } catch (err: unknown) {
+      setFormError(toIpcError(err).message);
+    }
+  };
+
+  const hasFilters = statusFilter !== "" || kindFilter !== "" || skillFilter !== "";
+
   return (
     <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-6">
-      <header className="flex items-baseline justify-between">
-        <h1 className="text-xl font-semibold">项目档案</h1>
-        <span className="text-sm text-muted-foreground">
-          {projects.data === undefined ? "" : `${projects.data.length} 个项目`}
-        </span>
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-baseline gap-3">
+          <h1 className="text-xl font-semibold tracking-tight">项目档案</h1>
+          <span className="text-xs text-muted-foreground">
+            {cards.data === undefined ? "" : `${cards.data.length} 个项目`}
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          <div className="inline-flex rounded-md border p-0.5">
+            <Button
+              variant={view === "grid" ? "secondary" : "ghost"}
+              size="icon-xs"
+              aria-label="卡片视图"
+              onClick={() => setView("grid")}
+            >
+              <LayoutGrid className="size-3.5" />
+            </Button>
+            <Button
+              variant={view === "list" ? "secondary" : "ghost"}
+              size="icon-xs"
+              aria-label="列表视图"
+              onClick={() => setView("list")}
+            >
+              <List className="size-3.5" />
+            </Button>
+          </div>
+          <Button size="sm" onClick={() => setDialogOpen(true)}>
+            <Plus className="size-4" />
+            完整新建
+          </Button>
+        </div>
       </header>
 
-      <form onSubmit={submit} className="flex max-w-xl gap-2">
-        <Input
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          placeholder="输入项目名称，回车即可新建"
-          aria-label="项目名称"
-        />
-        <Button type="submit" disabled={createProject.isPending || name.trim() === ""}>
-          <Plus className="size-4" />
-          新建项目
-        </Button>
-      </form>
+      <div className="flex flex-wrap items-center gap-2">
+        <form onSubmit={submitQuick} className="flex min-w-64 flex-1 max-w-md gap-2">
+          <Input
+            value={quickName}
+            onChange={(event) => setQuickName(event.target.value)}
+            placeholder="输入项目名称，回车即可极速新建"
+            aria-label="项目名称"
+          />
+          <Button type="submit" variant="secondary" disabled={createProject.isPending || quickName.trim() === ""}>
+            创建
+          </Button>
+        </form>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="按状态筛选"
+            className={SELECT_CLASS}
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as ProjectStatus | "")}
+          >
+            <option value="">全部状态</option>
+            {(Object.keys(PROJECT_STATUS_LABELS) as ProjectStatus[]).map((s) => (
+              <option key={s} value={s}>
+                {PROJECT_STATUS_LABELS[s]}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="按定位筛选"
+            className={SELECT_CLASS}
+            value={kindFilter}
+            onChange={(e) => setKindFilter(e.target.value as ProjectKind | "")}
+          >
+            <option value="">全部定位</option>
+            {(Object.keys(PROJECT_KIND_LABELS) as ProjectKind[]).map((k) => (
+              <option key={k} value={k}>
+                {PROJECT_KIND_LABELS[k]}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="按技术栈筛选"
+            className={SELECT_CLASS}
+            value={skillFilter}
+            onChange={(e) => setSkillFilter(e.target.value)}
+          >
+            <option value="">全部技术栈</option>
+            {skills.data?.map((item) => (
+              <option key={item.skill.id} value={item.skill.id}>
+                {item.skill.name}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="排序方式"
+            className={SELECT_CLASS}
+            value={sort}
+            onChange={(e) => setSort(e.target.value as ProjectSort)}
+          >
+            <option value="updated_desc">最近更新</option>
+            <option value="created_desc">最近创建</option>
+          </select>
+
+          {hasFilters && (
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() => {
+                setStatusFilter("");
+                setKindFilter("");
+                setSkillFilter("");
+              }}
+            >
+              清空筛选
+            </Button>
+          )}
+        </div>
+      </div>
+
       {formError !== null && (
         <p role="alert" className="text-sm text-destructive">
-          新建失败：{formError}
+          操作失败：{formError}
+        </p>
+      )}
+      {cards.isPending && <p className="text-sm text-muted-foreground">加载中…</p>}
+      {cards.isError && (
+        <p role="alert" className="text-sm text-destructive">
+          项目列表加载失败：{toIpcError(cards.error).message}
         </p>
       )}
 
-      {projects.isPending && <p className="text-sm text-muted-foreground">加载中…</p>}
-      {projects.isError && (
-        <p role="alert" className="text-sm text-destructive">
-          项目列表加载失败：{toIpcError(projects.error).message}
-        </p>
-      )}
-      {projects.data?.length === 0 && (
+      {cards.data?.length === 0 && (
         <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed p-10 text-center text-muted-foreground">
           <FolderKanban className="size-8" />
-          <p className="text-sm">还没有项目。在上面输入名称，回车即可创建第一个项目。</p>
+          <p className="text-sm">
+            {hasFilters ? "没有匹配筛选条件的项目。" : "还没有项目。在上面输入名称，回车即可创建第一个项目。"}
+          </p>
         </div>
       )}
 
-      <ul className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-        {projects.data?.map((project) => (
-          <li key={project.id} className="flex flex-col gap-1 rounded-lg border bg-card p-4">
-            <div className="flex items-start justify-between gap-2">
-              <h2 className="truncate font-medium">{project.name}</h2>
-              <Badge variant={project.status === "active" ? "default" : "secondary"}>
-                {PROJECT_STATUS_LABELS[project.status]}
-              </Badge>
+      {cards.data && cards.data.length > 0 && view === "grid" && (
+        <ul className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {cards.data.map(({ project, skills: badges, pitfall_count, decision_count, harvest_count }) => {
+            const visible = badges.slice(0, 5);
+            const overflow = badges.length - visible.length;
+            return (
+              <li
+                key={project.id}
+                className="group relative flex flex-col gap-2.5 rounded-lg border bg-card p-4 transition-colors hover:border-foreground/25"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <Link
+                    to={`/projects/${project.id}`}
+                    className="flex min-w-0 flex-1 items-center gap-1.5 font-medium hover:underline"
+                  >
+                    {project.pinned && <Pin className="size-3.5 shrink-0 text-amber-500" />}
+                    <span className="truncate">{project.name}</span>
+                  </Link>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <Button
+                      variant="ghost"
+                      size="icon-xs"
+                      title={project.pinned ? "取消置顶" : "置顶项目"}
+                      aria-label={project.pinned ? "取消置顶" : "置顶项目"}
+                      className={project.pinned ? "text-amber-500" : "opacity-0 group-hover:opacity-100"}
+                      onClick={() =>
+                        updateProject.mutate({ id: project.id, input: { pinned: !project.pinned } })
+                      }
+                    >
+                      <Pin className="size-3" />
+                    </Button>
+                    <Badge variant={project.status === "active" ? "default" : "secondary"}>
+                      {PROJECT_STATUS_LABELS[project.status]}
+                    </Badge>
+                  </div>
+                </div>
+
+                {project.summary !== "" ? (
+                  <p className="line-clamp-2 text-xs text-muted-foreground">{project.summary}</p>
+                ) : (
+                  <p className="text-xs text-muted-foreground/60">暂无简介</p>
+                )}
+
+                {visible.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {visible.map((badge) => (
+                      <span
+                        key={badge.skill_id}
+                        className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-1.5 py-0.5 text-[11px]"
+                      >
+                        {badge.color && (
+                          <span
+                            className="size-1.5 rounded-full"
+                            style={{ backgroundColor: badge.color }}
+                          />
+                        )}
+                        {badge.name}
+                      </span>
+                    ))}
+                    {overflow > 0 && (
+                      <span className="rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                        +{overflow}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                <div className="mt-auto flex items-center justify-between pt-1 text-[11px] text-muted-foreground">
+                  <div className="flex items-center gap-3">
+                    <span className="inline-flex items-center gap-1" title="踩坑数">
+                      <Bug className="size-3" />
+                      {pitfall_count}
+                    </span>
+                    <span className="inline-flex items-center gap-1" title="架构决策数">
+                      <GitBranch className="size-3" />
+                      {decision_count}
+                    </span>
+                    <span className="inline-flex items-center gap-1" title="收获数">
+                      <Sparkles className="size-3" />
+                      {harvest_count}
+                    </span>
+                  </div>
+                  <span>
+                    {PROJECT_KIND_LABELS[project.kind]} · {formatShortDate(project.updated_at)}
+                  </span>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {cards.data && cards.data.length > 0 && view === "list" && (
+        <div className="overflow-x-auto rounded-lg border bg-card">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
+                <th className="px-4 py-2 font-medium">项目</th>
+                <th className="px-3 py-2 font-medium">状态</th>
+                <th className="px-3 py-2 font-medium">定位</th>
+                <th className="px-3 py-2 font-medium">技术栈</th>
+                <th className="px-3 py-2 font-medium">资产</th>
+                <th className="px-3 py-2 font-medium">更新</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {cards.data.map(({ project, skills: badges, pitfall_count, decision_count, harvest_count }) => (
+                <tr key={project.id} className="hover:bg-muted/30">
+                  <td className="px-4 py-2.5">
+                    <Link to={`/projects/${project.id}`} className="inline-flex items-center gap-1.5 font-medium hover:underline">
+                      {project.pinned && <Pin className="size-3 text-amber-500" />}
+                      {project.name}
+                    </Link>
+                    {project.summary !== "" && (
+                      <p className="max-w-md truncate text-xs text-muted-foreground">{project.summary}</p>
+                    )}
+                  </td>
+                  <td className="px-3 py-2.5">
+                    <Badge variant={project.status === "active" ? "default" : "secondary"}>
+                      {PROJECT_STATUS_LABELS[project.status]}
+                    </Badge>
+                  </td>
+                  <td className="px-3 py-2.5 text-xs text-muted-foreground">
+                    {PROJECT_KIND_LABELS[project.kind]}
+                  </td>
+                  <td className="px-3 py-2.5 text-xs text-muted-foreground">
+                    {badges.slice(0, 3).map((b) => b.name).join(" / ")}
+                    {badges.length > 3 ? ` +${badges.length - 3}` : ""}
+                  </td>
+                  <td className="px-3 py-2.5 text-xs text-muted-foreground">
+                    {pitfall_count} 坑 · {decision_count} ADR · {harvest_count} 收获
+                  </td>
+                  <td className="px-3 py-2.5 text-xs text-muted-foreground">
+                    {formatShortDate(project.updated_at)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>新建项目</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={submitDialog} className="flex flex-col gap-3">
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="new-project-name">项目名称 *</Label>
+              <Input
+                id="new-project-name"
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="例如：Atlas 桌面资产库"
+                required
+              />
             </div>
-            {project.summary !== "" && (
-              <p className="line-clamp-2 text-sm text-muted-foreground">{project.summary}</p>
-            )}
-            <p className="mt-2 text-xs text-muted-foreground">{PROJECT_KIND_LABELS[project.kind]}</p>
-          </li>
-        ))}
-      </ul>
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="new-project-summary">一句话简介</Label>
+              <Input
+                id="new-project-summary"
+                value={newSummary}
+                onChange={(e) => setNewSummary(e.target.value)}
+                placeholder="一句话概括核心目标或价值"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="flex flex-col gap-1">
+                <Label htmlFor="new-project-status">状态</Label>
+                <select
+                  id="new-project-status"
+                  className={SELECT_CLASS}
+                  value={newStatus}
+                  onChange={(e) => setNewStatus(e.target.value as ProjectStatus)}
+                >
+                  {(Object.keys(PROJECT_STATUS_LABELS) as ProjectStatus[]).map((s) => (
+                    <option key={s} value={s}>
+                      {PROJECT_STATUS_LABELS[s]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex flex-col gap-1">
+                <Label htmlFor="new-project-kind">定位</Label>
+                <select
+                  id="new-project-kind"
+                  className={SELECT_CLASS}
+                  value={newKind}
+                  onChange={(e) => setNewKind(e.target.value as ProjectKind)}
+                >
+                  {(Object.keys(PROJECT_KIND_LABELS) as ProjectKind[]).map((k) => (
+                    <option key={k} value={k}>
+                      {PROJECT_KIND_LABELS[k]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <DialogFooter className="pt-2">
+              <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>
+                取消
+              </Button>
+              <Button type="submit" disabled={createProject.isPending || newName.trim() === ""}>
+                创建项目
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

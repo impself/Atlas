@@ -4,7 +4,11 @@ import { createRoot } from "react-dom/client";
 import { RouterProvider } from "react-router-dom";
 import { queryClient } from "@/app/query-client";
 import { router } from "@/app/router";
+import { applyTheme, useUiStore } from "@/stores/ui";
 import "./index.css";
+
+// 首帧渲染前应用主题偏好，避免闪烁
+applyTheme(useUiStore.getState().theme);
 
 const rootElement = document.getElementById("root");
 if (!rootElement) {

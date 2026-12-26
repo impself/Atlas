@@ -109,6 +109,75 @@ pub struct CreateProjectInput {
     pub pinned: bool,
 }
 
+/// 项目更新补丁：未传（`None`）的字段保持不变；可空文本字段传空串 `""` 表示清空为 `NULL`。
+#[derive(Debug, Clone, Default, Deserialize, specta::Type)]
+pub struct UpdateProjectInput {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub overview_md: Option<String>,
+    #[serde(default)]
+    pub status: Option<ProjectStatus>,
+    #[serde(default)]
+    pub kind: Option<ProjectKind>,
+    #[serde(default)]
+    pub pinned: Option<bool>,
+    #[serde(default)]
+    pub start_date: Option<String>,
+    #[serde(default)]
+    pub end_date: Option<String>,
+    #[serde(default)]
+    pub repo_url: Option<String>,
+    #[serde(default)]
+    pub local_repo_path: Option<String>,
+    #[serde(default)]
+    pub demo_url: Option<String>,
+}
+
+/// 项目列表排序方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectSort {
+    UpdatedDesc,
+    CreatedDesc,
+}
+
+/// 项目列表筛选条件。
+#[derive(Debug, Clone, Default, Deserialize, specta::Type)]
+pub struct ProjectFilter {
+    #[serde(default)]
+    pub status: Option<ProjectStatus>,
+    #[serde(default)]
+    pub kind: Option<ProjectKind>,
+    #[serde(default)]
+    pub skill_id: Option<String>,
+    #[serde(default)]
+    pub sort: Option<ProjectSort>,
+}
+
+/// 项目卡片或工作台顶部展示的技术栈绑定项。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct ProjectSkillBadge {
+    pub skill_id: String,
+    pub name: String,
+    pub category: String,
+    pub color: Option<String>,
+    pub role_note: String,
+    pub sort_order: i32,
+}
+
+/// 带技术栈标签与资产计数的项目视图模型。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct ProjectCard {
+    pub project: Project,
+    pub skills: Vec<ProjectSkillBadge>,
+    pub pitfall_count: u32,
+    pub decision_count: u32,
+    pub harvest_count: u32,
+}
+
 #[cfg(test)]
 mod tests {
     use super::{CreateProjectInput, ProjectKind, ProjectStatus};

@@ -45,16 +45,16 @@
 
 **里程碑目标**：完成「项目档案」主体、「技术栈词典（含别名合并）」及模型层纯相对路径隔离的 Tiptap v3 Markdown 概览编辑体验。
 
-- [ ] **Step 2.1a `[Core]`**：完善 `ProjectService`（详情读取、更新、置顶、删除、状态/定位/技术栈组合筛选、关联踩坑/ADR/收获计数统计，写操作事务同步 `SearchIndexer`）+ 单元测试。
-- [ ] **Step 2.1b**：暴露完整 Project Commands 并通过 `cargo test` 刷新 `src/bindings.ts`。
-- [ ] **Step 2.1c**：实现前端项目列表页（卡片网格/紧凑列表切换、多维筛选栏、新建项目弹窗）。
-- [ ] **Step 2.2a `[Core]`**：实现 `Skill` 领域模型与 `SkillService`（CRUD、名称与 `aliases_json` 大小写不敏感查重匹配、项目绑定解绑、实战证据反查、**事务化技能合并自动沉淀旧名至别名并同步 `SearchIndexer`**）+ 单元测试。
-- [ ] **Step 2.2b**：暴露 Skill Commands 并刷新 `src/bindings.ts`。
-- [ ] **Step 2.2c**：实现项目工作台顶部技术栈 Chips 绑定器（模糊匹配名称与别名 + 回车即建即绑 + 角色备注内联编辑）。
-- [ ] **Step 2.2d**：实现一级导航「技术栈词典」页面（按分类分组展示、右侧实战证据反查抽屉、重命名/别名管理与技能合并弹窗）。
-- [ ] **Step 2.3a `[Core]`**：实现本地图片资产服务与 Command（SHA-256 哈希去重写入 `$APPDATA/assets/`、未引用孤儿图片扫描与清理）并配置 `tauri.conf.json` 严格 CSP（`img-src` 放行 `asset:` 与 `http://asset.localhost`）及 `assetProtocol` scope（锁死 `$APPDATA/assets/**`）。
-- [ ] **Step 2.3b `[Core]`**：封装通用 Tiptap v3 `MarkdownEditor`（基于官方 `@tiptap/markdown` 纯 `*_md` 输入输出、表格与代码块高亮、剪贴板贴图及**模型层保持 `assets/<hash>.<ext>` 纯相对路径的自定义 `Image` NodeView**）与通用 `useAutoSave` Hook。
-- [ ] **Step 2.3c**：实现项目工作台顶栏与「概览 Tab」（内联标题、状态切换、外链打开、含 `local_repo_path` 的元信息编辑、500ms 防抖自动保存与三层 flush 接入）。
+- [x] **Step 2.1a `[Core]`**：完善 `ProjectService`（详情读取、更新、置顶、删除、状态/定位/技术栈组合筛选、关联踩坑/ADR/收获计数统计，写操作事务同步 `SearchIndexer`）+ 单元测试。
+- [x] **Step 2.1b**：暴露完整 Project Commands 并通过 `cargo test` 刷新 `src/bindings.ts`。
+- [x] **Step 2.1c**：实现前端项目列表页（卡片网格/紧凑列表切换、多维筛选栏、新建项目弹窗）。
+- [x] **Step 2.2a `[Core]`**：实现 `Skill` 领域模型与 `SkillService`（CRUD、名称与 `aliases_json` 大小写不敏感查重匹配、项目绑定解绑、实战证据反查、**事务化技能合并自动沉淀旧名至别名并同步 `SearchIndexer`**）+ 单元测试。
+- [x] **Step 2.2b**：暴露 Skill Commands 并刷新 `src/bindings.ts`。
+- [x] **Step 2.2c**：实现项目工作台顶部技术栈 Chips 绑定器（模糊匹配名称与别名 + 回车即建即绑 + 角色备注内联编辑）。
+- [x] **Step 2.2d**：实现一级导航「技术栈词典」页面（按分类分组展示、右侧实战证据反查抽屉、重命名/别名管理与技能合并弹窗）。
+- [x] **Step 2.3a `[Core]`**：实现本地图片资产服务与 Command（SHA-256 哈希去重写入 `$APPDATA/assets/`、未引用孤儿图片扫描与清理）并配置 `tauri.conf.json` 严格 CSP（`img-src` 放行 `asset:` 与 `http://asset.localhost`）及 `assetProtocol` scope（锁死 `$APPDATA/assets/**`）。
+- [x] **Step 2.3b `[Core]`**：封装通用 Tiptap v3 `MarkdownEditor`（基于官方 `@tiptap/markdown` 纯 `*_md` 输入输出、表格与代码块高亮、剪贴板贴图及**模型层保持 `assets/<hash>.<ext>` 纯相对路径的自定义 `Image` NodeView**）与通用 `useAutoSave` Hook。
+- [x] **Step 2.3c**：实现项目工作台顶栏与「概览 Tab」（内联标题、状态切换、外链打开、含 `local_repo_path` 的元信息编辑、500ms 防抖自动保存与三层 flush 接入）。
 
 ---
 
@@ -62,15 +62,15 @@
 
 **里程碑目标**：落地低摩擦「渐进式踩坑库（项目内+全局）」「含备选方案的轻量 MADR」「强类型 STAR 收获与一键草稿提炼」。
 
-- [ ] **Step 3.1a `[Core]`**：实现 `Pitfall` 领域模型与 `PitfallService`（支持仅标题极速创建 `open` 单、多对多技能绑定、跨项目多维筛选、切为 `solved` 自动维护 `resolved_at`、写事务同步 `SearchIndexer`）+ 单元测试。
-- [ ] **Step 3.1b**：暴露 Pitfall Commands 并刷新 `src/bindings.ts`。
-- [ ] **Step 3.1c**：实现项目内「踩坑库 Tab」左侧列表与单框极速新建入口（严重度徽章、列表内一键状态切换、状态过滤）。
-- [ ] **Step 3.1d**：实现右侧渐进式踩坑编辑抽屉（现象/根因/解法三段 Markdown 编辑与贴图支持、`open` 状态下空根因/解法轻量折叠、`reference_url` 跳转、自动保存）。
-- [ ] **Step 3.1e**：实现一级导航「全局踩坑库」页面（跨项目按技术栈/状态/严重度/所属项目组合过滤 + 右侧抽屉预览编辑 + 一键跳回所属项目）。
-- [ ] **Step 3.2a `[Core]`**：实现 `Decision`（轻量 MADR：含 `alternatives_md` 与可空自引用 `superseded_by_id`）领域模型、`DecisionService`（CRUD + 写事务同步 `SearchIndexer`）与单元测试。
-- [ ] **Step 3.2b**：暴露 Decision Commands、刷新 `src/bindings.ts`，并实现项目内「架构决策 Tab」（时间倒序卡片流、`superseded` 关联跳转、右侧四段式编辑抽屉）。
-- [ ] **Step 3.3a `[Core]`**：实现 `Harvest`（强类型 STAR 四列 + 里程碑/通用复盘）领域模型、`HarvestService`（CRUD + 写事务同步 `SearchIndexer`）与单元测试。
-- [ ] **Step 3.3b**：暴露 Harvest Commands、刷新 `src/bindings.ts`，并实现项目内「收获与里程碑 Tab」（四栏紧凑 STAR 编辑器 + 从踩坑/ADR 抽屉**一键提炼生成 STAR 收获草稿**闭环）。
+- [x] **Step 3.1a `[Core]`**：实现 `Pitfall` 领域模型与 `PitfallService`（支持仅标题极速创建 `open` 单、多对多技能绑定、跨项目多维筛选、切为 `solved` 自动维护 `resolved_at`、写事务同步 `SearchIndexer`）+ 单元测试。
+- [x] **Step 3.1b**：暴露 Pitfall Commands 并刷新 `src/bindings.ts`。
+- [x] **Step 3.1c**：实现项目内「踩坑库 Tab」左侧列表与单框极速新建入口（严重度徽章、列表内一键状态切换、状态过滤）。
+- [x] **Step 3.1d**：实现右侧渐进式踩坑编辑抽屉（现象/根因/解法三段 Markdown 编辑与贴图支持、`open` 状态下空根因/解法轻量折叠、`reference_url` 跳转、自动保存）。
+- [x] **Step 3.1e**：实现一级导航「全局踩坑库」页面（跨项目按技术栈/状态/严重度/所属项目组合过滤 + 右侧抽屉预览编辑 + 一键跳回所属项目）。
+- [x] **Step 3.2a `[Core]`**：实现 `Decision`（轻量 MADR：含 `alternatives_md` 与可空自引用 `superseded_by_id`）领域模型、`DecisionService`（CRUD + 写事务同步 `SearchIndexer`）与单元测试。
+- [x] **Step 3.2b**：暴露 Decision Commands、刷新 `src/bindings.ts`，并实现项目内「架构决策 Tab」（时间倒序卡片流、`superseded` 关联跳转、右侧四段式编辑抽屉）。
+- [x] **Step 3.3a `[Core]`**：实现 `Harvest`（强类型 STAR 四列 + 里程碑/通用复盘）领域模型、`HarvestService`（CRUD + 写事务同步 `SearchIndexer`）与单元测试。
+- [x] **Step 3.3b**：暴露 Harvest Commands、刷新 `src/bindings.ts`，并实现项目内「收获与里程碑 Tab」（四栏紧凑 STAR 编辑器 + 从踩坑/ADR 抽屉**一键提炼生成 STAR 收获草稿**闭环）。
 
 ---
 
@@ -78,13 +78,13 @@
 
 **里程碑目标**：完成零漏召回 Token 级混合检索引擎、高价值 Markdown/简历导出、`.zip` 整包归档恢复与桌面端打磨，交付 v0.1。
 
-- [ ] **Step 4.1a `[Core]`**：实现 `SearchService`（**Token 级混合检索**：`>=3` 字符 Token 双引号转义走 FTS5 trigram `MATCH`，`<3` 字符 Token 转义 `%/_/\` 后同表 `LIKE ... ESCAPE '\'` 交集过滤 + 标题权重排序 + 全量 FTS 索引重建）及边界单元测试（覆盖 `"锁"`、`"Go"`、`"Go 内存"`、`"Rust 锁"`、`"100%"`、`error: "foo"`）。
-- [ ] **Step 4.1b**：暴露 Search Commands、刷新 `src/bindings.ts`，并实现前端 `Cmd/Ctrl + K` 全局命令面板（跨 5 类实体分组高亮检索、回车精准定位目标项目 Tab 并呼出对应抽屉、快捷动作命令）。
-- [ ] **Step 4.2a `[Core]`**：实现 `exporter/markdown.rs`（完整项目档案 MD 渲染器 + 简历 STAR 素材渲染器 + 文档内引用 `assets/` 相对路径提取器）及快照单元测试。
-- [ ] **Step 4.2b `[Core]`**：实现 `exporter/archive.rs` 与导出/备份 Commands（单项目 MD 或连同引用图片导出目录、全量 `atlas.db + assets/` 的 `.zip` 归档打包与安全导入恢复、可读全量 JSON 导出）。
-- [ ] **Step 4.2c**：实现项目工作台「导出弹窗」（完整档案 / 简历 STAR 模式切换、实时 Markdown 预览、一键复制剪贴板、调用原生弹窗保存文件/目录）。
-- [ ] **Step 4.3a**：实现「数据备份与设置」页（数据目录打开、`daily` / `pre-migration` 分级快照列表与**一键安全恢复**、`.zip` 全量归档导入导出、全量 JSON 导出、一键重建 FTS 索引、一键清理孤儿图片、明暗主题切换）。
-- [ ] **Step 4.4a**：补齐全局键盘快捷键（`Cmd/Ctrl + \`、`Cmd/Ctrl + N`、`Esc`）、生产构建（`pnpm tauri build`）验证与真实项目数据 Dogfooding 全链路验收。
+- [x] **Step 4.1a `[Core]`**：实现 `SearchService`（**Token 级混合检索**：`>=3` 字符 Token 双引号转义走 FTS5 trigram `MATCH`，`<3` 字符 Token 转义 `%/_/\` 后同表 `LIKE ... ESCAPE '\'` 交集过滤 + 标题权重排序 + 全量 FTS 索引重建）及边界单元测试（覆盖 `"锁"`、`"Go"`、`"Go 内存"`、`"Rust 锁"`、`"100%"`、`error: "foo"`）。
+- [x] **Step 4.1b**：暴露 Search Commands、刷新 `src/bindings.ts`，并实现前端 `Cmd/Ctrl + K` 全局命令面板（跨 5 类实体分组高亮检索、回车精准定位目标项目 Tab 并呼出对应抽屉、快捷动作命令）。
+- [x] **Step 4.2a `[Core]`**：实现 `exporter/markdown.rs`（完整项目档案 MD 渲染器 + 简历 STAR 素材渲染器 + 文档内引用 `assets/` 相对路径提取器）及快照单元测试。
+- [x] **Step 4.2b `[Core]`**：实现 `exporter/archive.rs` 与导出/备份 Commands（单项目 MD 或连同引用图片导出目录、全量 `atlas.db + assets/` 的 `.zip` 归档打包与安全导入恢复、可读全量 JSON 导出）。
+- [x] **Step 4.2c**：实现项目工作台「导出弹窗」（完整档案 / 简历 STAR 模式切换、实时 Markdown 预览、一键复制剪贴板、调用原生弹窗保存文件/目录）。
+- [x] **Step 4.3a**：实现「数据备份与设置」页（数据目录打开、`daily` / `pre-migration` 分级快照列表与**一键安全恢复**、`.zip` 全量归档导入导出、全量 JSON 导出、一键重建 FTS 索引、一键清理孤儿图片、明暗主题切换）。
+- [ ] **Step 4.4a**：补齐全局键盘快捷键（`Cmd/Ctrl + \`、`Cmd/Ctrl + N`、`Esc`）、生产构建（`pnpm tauri build`）验证与真实项目数据 Dogfooding 全链路验收。（代码、快捷键与 debug 桌面包已就绪；真实项目数据人工 Dogfooding 与发布安装包待用户验收）
 
 ---
 

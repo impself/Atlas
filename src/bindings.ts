@@ -7,7 +7,55 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 /** Commands */
 export const commands = {
 	createProject: (input: CreateProjectInput, options?: InvokeOptions) => typedError<Project, AppError>(__TAURI_INVOKE("create_project", { input }, options)),
+	getProject: (id: string, options?: InvokeOptions) => typedError<ProjectCard, AppError>(__TAURI_INVOKE("get_project", { id }, options)),
 	listProjects: (options?: InvokeOptions) => typedError<Project[], AppError>(__TAURI_INVOKE("list_projects", undefined, options)),
+	listProjectCards: (filter: ProjectFilter, options?: InvokeOptions) => typedError<ProjectCard[], AppError>(__TAURI_INVOKE("list_project_cards", { filter }, options)),
+	updateProject: (id: string, input: UpdateProjectInput, options?: InvokeOptions) => typedError<Project, AppError>(__TAURI_INVOKE("update_project", { id, input }, options)),
+	deleteProject: (id: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("delete_project", { id }, options)),
+	createSkill: (input: CreateSkillInput, options?: InvokeOptions) => typedError<Skill, AppError>(__TAURI_INVOKE("create_skill", { input }, options)),
+	listSkills: (options?: InvokeOptions) => typedError<SkillSummary[], AppError>(__TAURI_INVOKE("list_skills", undefined, options)),
+	searchSkills: (query: string, options?: InvokeOptions) => typedError<Skill[], AppError>(__TAURI_INVOKE("search_skills", { query }, options)),
+	getSkillEvidence: (skillId: string, options?: InvokeOptions) => typedError<SkillEvidence, AppError>(__TAURI_INVOKE("get_skill_evidence", { skillId }, options)),
+	updateSkill: (id: string, input: UpdateSkillInput, options?: InvokeOptions) => typedError<Skill, AppError>(__TAURI_INVOKE("update_skill", { id, input }, options)),
+	deleteSkill: (id: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("delete_skill", { id }, options)),
+	bindSkillToProject: (projectId: string, skillId: string, roleNote: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("bind_skill_to_project", { projectId, skillId, roleNote }, options)),
+	createAndBindSkill: (projectId: string, name: string, roleNote: string, options?: InvokeOptions) => typedError<Skill, AppError>(__TAURI_INVOKE("create_and_bind_skill", { projectId, name, roleNote }, options)),
+	unbindSkillFromProject: (projectId: string, skillId: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("unbind_skill_from_project", { projectId, skillId }, options)),
+	updateProjectSkillNote: (projectId: string, skillId: string, roleNote: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("update_project_skill_note", { projectId, skillId, roleNote }, options)),
+	mergeSkills: (sourceId: string, targetId: string, options?: InvokeOptions) => typedError<Skill, AppError>(__TAURI_INVOKE("merge_skills", { sourceId, targetId }, options)),
+	createPitfall: (input: CreatePitfallInput, options?: InvokeOptions) => typedError<Pitfall, AppError>(__TAURI_INVOKE("create_pitfall", { input }, options)),
+	getPitfall: (id: string, options?: InvokeOptions) => typedError<Pitfall, AppError>(__TAURI_INVOKE("get_pitfall", { id }, options)),
+	listPitfalls: (filter: PitfallFilter, options?: InvokeOptions) => typedError<Pitfall[], AppError>(__TAURI_INVOKE("list_pitfalls", { filter }, options)),
+	updatePitfall: (id: string, input: UpdatePitfallInput, options?: InvokeOptions) => typedError<Pitfall, AppError>(__TAURI_INVOKE("update_pitfall", { id, input }, options)),
+	deletePitfall: (id: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("delete_pitfall", { id }, options)),
+	extractStarFromPitfall: (pitfallId: string, targetProjectId: string | null, options?: InvokeOptions) => typedError<Harvest, AppError>(__TAURI_INVOKE("extract_star_from_pitfall", { pitfallId, targetProjectId }, options)),
+	createDecision: (input: CreateDecisionInput, options?: InvokeOptions) => typedError<Decision, AppError>(__TAURI_INVOKE("create_decision", { input }, options)),
+	getDecision: (id: string, options?: InvokeOptions) => typedError<Decision, AppError>(__TAURI_INVOKE("get_decision", { id }, options)),
+	listDecisions: (projectId: string, options?: InvokeOptions) => typedError<Decision[], AppError>(__TAURI_INVOKE("list_decisions", { projectId }, options)),
+	updateDecision: (id: string, input: UpdateDecisionInput, options?: InvokeOptions) => typedError<Decision, AppError>(__TAURI_INVOKE("update_decision", { id, input }, options)),
+	deleteDecision: (id: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("delete_decision", { id }, options)),
+	extractStarFromDecision: (decisionId: string, options?: InvokeOptions) => typedError<Harvest, AppError>(__TAURI_INVOKE("extract_star_from_decision", { decisionId }, options)),
+	createHarvest: (input: CreateHarvestInput, options?: InvokeOptions) => typedError<Harvest, AppError>(__TAURI_INVOKE("create_harvest", { input }, options)),
+	getHarvest: (id: string, options?: InvokeOptions) => typedError<Harvest, AppError>(__TAURI_INVOKE("get_harvest", { id }, options)),
+	listHarvests: (projectId: string, kind: HarvestKind | null, options?: InvokeOptions) => typedError<Harvest[], AppError>(__TAURI_INVOKE("list_harvests", { projectId, kind }, options)),
+	updateHarvest: (id: string, input: UpdateHarvestInput, options?: InvokeOptions) => typedError<Harvest, AppError>(__TAURI_INVOKE("update_harvest", { id, input }, options)),
+	deleteHarvest: (id: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("delete_harvest", { id }, options)),
+	searchGlobal: (query: string, limit: number | null, options?: InvokeOptions) => typedError<SearchHit[], AppError>(__TAURI_INVOKE("search_global", { query, limit }, options)),
+	rebuildSearchIndex: (options?: InvokeOptions) => typedError<RebuildIndexResult, AppError>(__TAURI_INVOKE("rebuild_search_index", undefined, options)),
+	saveImageAsset: (bytes: number[], extHint: string | null, options?: InvokeOptions) => typedError<string, AppError>(__TAURI_INVOKE("save_image_asset", { bytes, extHint }, options)),
+	scanOrphanAssets: (options?: InvokeOptions) => typedError<OrphanAsset[], AppError>(__TAURI_INVOKE("scan_orphan_assets", undefined, options)),
+	cleanupOrphanAssets: (options?: InvokeOptions) => typedError<OrphanCleanupResult, AppError>(__TAURI_INVOKE("cleanup_orphan_assets", undefined, options)),
+	previewProjectMarkdown: (projectId: string, mode: ExportMode, options?: InvokeOptions) => typedError<RenderedMarkdown, AppError>(__TAURI_INVOKE("preview_project_markdown", { projectId, mode }, options)),
+	exportProjectMarkdown: (projectId: string, mode: ExportMode, destPath: string, includeAssets: boolean, options?: InvokeOptions) => typedError<ExportProjectResult, AppError>(__TAURI_INVOKE("export_project_markdown", { projectId, mode, destPath, includeAssets }, options)),
+	exportFullZip: (destPath: string, options?: InvokeOptions) => typedError<string, AppError>(__TAURI_INVOKE("export_full_zip", { destPath }, options)),
+	importFullZip: (zipPath: string, options?: InvokeOptions) => typedError<ImportZipResult, AppError>(__TAURI_INVOKE("import_full_zip", { zipPath }, options)),
+	exportFullJson: (destPath: string, options?: InvokeOptions) => typedError<string, AppError>(__TAURI_INVOKE("export_full_json", { destPath }, options)),
+	listBackups: (options?: InvokeOptions) => typedError<BackupSnapshotInfo[], AppError>(__TAURI_INVOKE("list_backups", undefined, options)),
+	createManualBackup: (options?: InvokeOptions) => typedError<string, AppError>(__TAURI_INVOKE("create_manual_backup", undefined, options)),
+	restoreBackupSnapshot: (slot: string, fileName: string, options?: InvokeOptions) => typedError<string[], AppError>(__TAURI_INVOKE("restore_backup_snapshot", { slot, fileName }, options)),
+	getStartupWarnings: (options?: InvokeOptions) => typedError<string[], AppError>(__TAURI_INVOKE("get_startup_warnings", undefined, options)),
+	getDataDir: (options?: InvokeOptions) => typedError<string, AppError>(__TAURI_INVOKE("get_data_dir", undefined, options)),
+	openLocalPath: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("open_local_path", { path }, options)),
 };
 
 /** Built-in Tauri events */
@@ -65,6 +113,52 @@ export type AppError =
 /**  未归入以上类别的内部错误。 */
 { code: "internal"; message: string };
 
+/**  供设置页展示的快照条目。 */
+export type BackupSnapshotInfo = {
+	slot: string,
+	file_name: string,
+	size_bytes: number | null,
+	modified_at: string,
+};
+
+/**  创建决策输入。 */
+export type CreateDecisionInput = {
+	project_id: string,
+	title: string,
+	status?: DecisionStatus | null,
+	decided_on?: string | null,
+	context_md?: string,
+	alternatives_md?: string,
+	choice_md?: string,
+	rationale_md?: string,
+	superseded_by_id?: string | null,
+};
+
+/**  新建收获输入。 */
+export type CreateHarvestInput = {
+	project_id: string,
+	kind?: HarvestKind | null,
+	title: string,
+	content_md?: string,
+	star_situation_md?: string,
+	star_task_md?: string,
+	star_action_md?: string,
+	star_result_md?: string,
+};
+
+/**  极速创建踩坑记录输入（仅标题必填）。 */
+export type CreatePitfallInput = {
+	project_id?: string | null,
+	title: string,
+	status?: PitfallStatus | null,
+	severity?: PitfallSeverity | null,
+	symptom_md?: string,
+	root_cause_md?: string,
+	solution_md?: string,
+	reference_url?: string | null,
+	skill_ids?: string[],
+};
+
 /**
  *  新建项目的输入。只有名称必填，其余取默认值，对应 PRD 的低摩擦录入。
  *  `#[serde(default)]` 让调用方可以省略这些字段：没有它，生成的 TS 类型会要求全部字段必传。
@@ -76,6 +170,124 @@ export type CreateProjectInput = {
 	kind?: ProjectKind | null,
 	pinned?: boolean,
 };
+
+/**  新建技能输入。 */
+export type CreateSkillInput = {
+	name: string,
+	aliases?: string[],
+	category?: SkillCategory | null,
+	color?: string | null,
+	proficiency?: SkillProficiency | null,
+};
+
+/**  轻量 MADR 决策记录。 */
+export type Decision = {
+	id: string,
+	project_id: string,
+	title: string,
+	status: DecisionStatus,
+	/**  `YYYY-MM-DD`。 */
+	decided_on: string,
+	context_md: string,
+	alternatives_md: string,
+	choice_md: string,
+	rationale_md: string,
+	superseded_by_id?: string | null,
+	created_at: string,
+	updated_at: string,
+};
+
+/**  决策状态。 */
+export type DecisionStatus = "proposed" | "accepted" | "superseded";
+
+/**  可被检索的实体类型，取值与 `search_fts.entity_type` 一一对应。 */
+export type EntityType = "project" | "pitfall" | "decision" | "harvest" | "skill";
+
+/**  导出模式。 */
+export type ExportMode = "archive" | "resume_star";
+
+/**  项目导出结果。 */
+export type ExportProjectResult = {
+	output_path: string,
+	copied_assets: number,
+};
+
+/**  收获记录。 */
+export type Harvest = {
+	id: string,
+	project_id: string,
+	kind: HarvestKind,
+	title: string,
+	content_md: string,
+	star_situation_md: string,
+	star_task_md: string,
+	star_action_md: string,
+	star_result_md: string,
+	created_at: string,
+	updated_at: string,
+};
+
+/**  收获类型。 */
+export type HarvestKind = "star" | "milestone" | "reflection";
+
+/**  归档导入结果。 */
+export type ImportZipResult = {
+	restored_assets: number,
+	warnings: string[],
+};
+
+/**  未被任何 Markdown 字段引用的孤儿图片信息。 */
+export type OrphanAsset = {
+	rel_path: string,
+	size_bytes: number | null,
+};
+
+/**  孤儿图片清理结果。 */
+export type OrphanCleanupResult = {
+	deleted_count: number,
+	reclaimed_bytes: number | null,
+	deleted_paths: string[],
+};
+
+/**  踩坑记录。 */
+export type Pitfall = {
+	id: string,
+	project_id?: string | null,
+	project_name?: string | null,
+	title: string,
+	status: PitfallStatus,
+	severity: PitfallSeverity,
+	symptom_md: string,
+	root_cause_md: string,
+	solution_md: string,
+	reference_url?: string | null,
+	resolved_at?: string | null,
+	skills: PitfallSkillRef[],
+	created_at: string,
+	updated_at: string,
+};
+
+/**  跨项目/项目内踩坑筛选条件。 */
+export type PitfallFilter = {
+	project_id?: string | null,
+	unassigned_only?: boolean,
+	skill_id?: string | null,
+	status?: PitfallStatus | null,
+	severity?: PitfallSeverity | null,
+};
+
+/**  踩坑严重度。 */
+export type PitfallSeverity = "low" | "medium" | "high";
+
+/**  踩坑关联的轻量技能标签。 */
+export type PitfallSkillRef = {
+	skill_id: string,
+	name: string,
+	color?: string | null,
+};
+
+/**  踩坑解决状态。 */
+export type PitfallStatus = "open" | "workaround" | "solved";
 
 /**  项目，对应 `projects` 表的一行。 */
 export type Project = {
@@ -99,11 +311,173 @@ export type Project = {
 	updated_at: string,
 };
 
+/**  带技术栈标签与资产计数的项目视图模型。 */
+export type ProjectCard = {
+	project: Project,
+	skills: ProjectSkillBadge[],
+	pitfall_count: number,
+	decision_count: number,
+	harvest_count: number,
+};
+
+/**  项目列表筛选条件。 */
+export type ProjectFilter = {
+	status?: ProjectStatus | null,
+	kind?: ProjectKind | null,
+	skill_id?: string | null,
+	sort?: ProjectSort | null,
+};
+
 /**  项目定位。 */
 export type ProjectKind = "personal" | "work" | "opensource" | "learning";
 
+/**  项目卡片或工作台顶部展示的技术栈绑定项。 */
+export type ProjectSkillBadge = {
+	skill_id: string,
+	name: string,
+	category: string,
+	color?: string | null,
+	role_note: string,
+	sort_order: number,
+};
+
+/**  项目列表排序方式。 */
+export type ProjectSort = "updated_desc" | "created_desc";
+
 /**  项目状态。 */
 export type ProjectStatus = "idea" | "active" | "shipped" | "maintenance" | "archived";
+
+/**  FTS 全量重建结果。 */
+export type RebuildIndexResult = {
+	indexed_count: number,
+};
+
+/**  渲染导出结果（预览与落盘共用）。 */
+export type RenderedMarkdown = {
+	markdown: string,
+	asset_refs: string[],
+};
+
+/**  单条全局搜索命中结果。 */
+export type SearchHit = {
+	entity_type: EntityType,
+	entity_id: string,
+	project_id?: string | null,
+	project_name?: string | null,
+	title: string,
+	snippet: string,
+	title_matched: boolean,
+};
+
+/**  技能实体。 */
+export type Skill = {
+	id: string,
+	name: string,
+	aliases: string[],
+	category: SkillCategory,
+	color?: string | null,
+	proficiency: SkillProficiency,
+	created_at: string,
+	updated_at: string,
+};
+
+/**  技术栈分类。 */
+export type SkillCategory = "frontend" | "backend" | "database" | "infra" | "ai" | "desktop" | "tool" | "other";
+
+/**  某技能的完整实战证据反查结果。 */
+export type SkillEvidence = {
+	skill: Skill,
+	projects: SkillEvidenceProject[],
+	pitfalls: SkillEvidencePitfall[],
+};
+
+/**  实战证据：引用该技能的踩坑记录。 */
+export type SkillEvidencePitfall = {
+	id: string,
+	project_id?: string | null,
+	project_name?: string | null,
+	title: string,
+	status: string,
+	severity: string,
+};
+
+/**  实战证据：引用该技能的项目。 */
+export type SkillEvidenceProject = {
+	id: string,
+	name: string,
+	status: string,
+	role_note: string,
+};
+
+/**  掌握熟练度。 */
+export type SkillProficiency = "wishlist" | "learning" | "practicing" | "proficient";
+
+/**  带引用计数的技能列表项。 */
+export type SkillSummary = {
+	skill: Skill,
+	project_count: number,
+	pitfall_count: number,
+};
+
+/**  更新决策输入；`superseded_by_id: Some("")` 清空为 `NULL`。 */
+export type UpdateDecisionInput = {
+	title?: string | null,
+	status?: DecisionStatus | null,
+	decided_on?: string | null,
+	context_md?: string | null,
+	alternatives_md?: string | null,
+	choice_md?: string | null,
+	rationale_md?: string | null,
+	superseded_by_id?: string | null,
+};
+
+/**  更新收获输入。 */
+export type UpdateHarvestInput = {
+	kind?: HarvestKind | null,
+	title?: string | null,
+	content_md?: string | null,
+	star_situation_md?: string | null,
+	star_task_md?: string | null,
+	star_action_md?: string | null,
+	star_result_md?: string | null,
+};
+
+/**  更新踩坑输入；`project_id` / `reference_url` 传空串 `""` 清空为 `NULL`。 */
+export type UpdatePitfallInput = {
+	project_id?: string | null,
+	title?: string | null,
+	status?: PitfallStatus | null,
+	severity?: PitfallSeverity | null,
+	symptom_md?: string | null,
+	root_cause_md?: string | null,
+	solution_md?: string | null,
+	reference_url?: string | null,
+	skill_ids?: string[] | null,
+};
+
+/**  项目更新补丁：未传（`None`）的字段保持不变；可空文本字段传空串 `""` 表示清空为 `NULL`。 */
+export type UpdateProjectInput = {
+	name?: string | null,
+	summary?: string | null,
+	overview_md?: string | null,
+	status?: ProjectStatus | null,
+	kind?: ProjectKind | null,
+	pinned?: boolean | null,
+	start_date?: string | null,
+	end_date?: string | null,
+	repo_url?: string | null,
+	local_repo_path?: string | null,
+	demo_url?: string | null,
+};
+
+/**  更新技能输入（`color: Some("")` 清空为 `NULL`）。 */
+export type UpdateSkillInput = {
+	name?: string | null,
+	aliases?: string[] | null,
+	category?: SkillCategory | null,
+	color?: string | null,
+	proficiency?: SkillProficiency | null,
+};
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

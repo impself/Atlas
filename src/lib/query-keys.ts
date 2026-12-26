@@ -1,10 +1,42 @@
 /**
  * react-query 缓存键的唯一来源。
- * 读取（useQuery）与失效（invalidateQueries）必须引用同一份键，
- * 集中定义是为了避免各处手写字符串时拼写漂移，导致"改了数据但列表不刷新"。
+ * 读取（useQuery）与失效（invalidateQueries）必须引用同一份键，避免拼写漂移。
  */
 export const queryKeys = {
   projects: {
     all: ["projects"] as const,
+    list: () => ["projects", "list"] as const,
+    cards: (filter: unknown) => ["projects", "cards", filter] as const,
+    detail: (id: string) => ["projects", "detail", id] as const,
+  },
+  skills: {
+    all: ["skills"] as const,
+    list: () => ["skills", "list"] as const,
+    evidence: (id: string) => ["skills", "evidence", id] as const,
+    match: (query: string) => ["skills", "match", query] as const,
+  },
+  pitfalls: {
+    all: ["pitfalls"] as const,
+    list: (filter: unknown) => ["pitfalls", "list", filter] as const,
+    detail: (id: string) => ["pitfalls", "detail", id] as const,
+  },
+  decisions: {
+    all: ["decisions"] as const,
+    project: (projectId: string) => ["decisions", "project", projectId] as const,
+  },
+  harvests: {
+    all: ["harvests"] as const,
+    project: (projectId: string, kind?: string) => ["harvests", "project", projectId, kind ?? "all"] as const,
+  },
+  search: {
+    query: (q: string) => ["search", q] as const,
+  },
+  backups: {
+    all: ["backups"] as const,
+    warnings: ["backups", "warnings"] as const,
+    dataDir: ["backups", "data-dir"] as const,
+  },
+  assets: {
+    orphans: ["assets", "orphans"] as const,
   },
 };

@@ -3,7 +3,7 @@
 use crate::AppState;
 use crate::domain::{
     error::AppResult,
-    project::{CreateProjectInput, Project},
+    project::{CreateProjectInput, Project, ProjectCard, ProjectFilter, UpdateProjectInput},
 };
 
 #[tauri::command]
@@ -15,6 +15,33 @@ pub fn create_project(
 }
 
 #[tauri::command]
+pub fn get_project(state: tauri::State<'_, AppState>, id: String) -> AppResult<ProjectCard> {
+    state.projects.get(&id)
+}
+
+#[tauri::command]
 pub fn list_projects(state: tauri::State<'_, AppState>) -> AppResult<Vec<Project>> {
     state.projects.list()
+}
+
+#[tauri::command]
+pub fn list_project_cards(
+    state: tauri::State<'_, AppState>,
+    filter: ProjectFilter,
+) -> AppResult<Vec<ProjectCard>> {
+    state.projects.list_cards(filter)
+}
+
+#[tauri::command]
+pub fn update_project(
+    state: tauri::State<'_, AppState>,
+    id: String,
+    input: UpdateProjectInput,
+) -> AppResult<Project> {
+    state.projects.update(&id, input)
+}
+
+#[tauri::command]
+pub fn delete_project(state: tauri::State<'_, AppState>, id: String) -> AppResult<()> {
+    state.projects.delete(&id)
 }

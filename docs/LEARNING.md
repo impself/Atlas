@@ -647,3 +647,26 @@ capabilities 的 4 条权限：
 - 一个 Command 只做三件事：接收已反序列化的参数、取 `State`、调用 service 并原样返回结果。
 - **越界的信号**：`commands/` 里出现 SQL、出现业务判断的 `if`、出现 `Transaction`。这些都属于 `services/`。
 - 好处：以后换一种入口（例如本地 MCP Server），`services/` 原样复用；业务逻辑的测试完全不需要经过 Tauri。
+
+### 6.4 ⭐ 读写锁保护的进程内热替换：`DbHandle` — M4
+
+对应代码：`src-tauri/src/db/mod.rs` 的 `DbHandle`
+
+- **问题**：应用运行时恢复备份必须先关闭全部 SQLite 连接，否则 Windows 会锁住 `.db` 文件且无法安全清理 `-wal` / `-shm`。
+- **做法**：用 `Arc<RwLock<Option<Db>>>` 包裹数据库实例。普通读写通过 `with_conn` 获取**读锁**（允许多线程并发借出池化连接）；恢复操作通过 `replace_with` 获取**独占写锁**（等所有在飞读写结束并归还连接后才进入），显式 `drop(guard.take())` 关闭连接池，执行恢复后再重新 `Db::open`。
+- **防坑**：即使恢复回调失败，也尽量重新打开旧库放回 `Option`，避免应用永久停留在无库可用状态。
+
+### 6.5 ⭐ 外键级联不管虚拟表：删除项目时显式清 FTS — M2
+
+对应代码：`src-tauri/src/services/project_service.rs` 的 `ProjectService::delete`
+
+- SQLite 的 `ON DELETE CASCADE` 会删掉 `pitfalls` / `decisions` / `harvests` 普通表行，但**不会**自动清理 `search_fts`（FTS5 虚拟表）和无外键的多态表 `entity_links`。
+- 因此必须在同一写事务里显式执行 `DELETE FROM search_fts WHERE project_id = ?1 OR ...`，否则全局搜索会持续吐出已删项目的幽灵结果。
+
+### 6.6 ⭐ 多词 FTS5 `MATCH` 与安全防线 — M4
+
+对应代码：`src-tauri/src/services/search_service.rs`、`src-tauri/src/services/asset_service.rs`、`src-tauri/src/exporter/archive.rs`
+
+- **FTS5 子查询交集**：SQLite 不允许在同一查询块里对同一 FTS 表写两次 `MATCH`，所以多个 `>= 3` 字符 Token 改用 `s.rowid IN (SELECT rowid FROM search_fts WHERE search_fts MATCH ?)` 逐词取交集，并与 `< 3` 字符的转义 `LIKE ... ESCAPE '\'` 自由组合。
+- **魔数校验图片**：`AssetService::save_image` 不信任调用方传的扩展名，直接核对文件头魔数（PNG / JPEG / WebP / GIF），把伪装成 `.png` 的 `<svg>` XSS 载荷挡在落盘之前。
+- **zip-slip 与炸弹上限**：`ExportService::import_full_zip` 逐条校验归档路径不含 `..` / 盘符 / 绝对路径，只放行根目录 `atlas.db` 与单层 `assets/*.{png,jpg,jpeg,webp,gif}`，并用 `Read::take(max + 1)` 限制单文件与总解压体积。

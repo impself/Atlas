@@ -185,3 +185,22 @@
   6. 工具链与文档：新增 `.editorconfig`（零新增依赖）；`package.json` 的 `verify` 去除重复的 `tsc --noEmit`；更新 `AGENTS.md` 目录树补齐 `src/app/` 与 `src/lib/`；校准 `LEARNING.md` 陈旧行号并补充原子快照说明；修正本文件“置项”错别字。
 - **工程取舍**：未向仓库写入 `src-tauri/.cargo/config.toml` 的 `jobs = 1`（避免拖慢高内存机器与 CI，低内存机器继续用 `CARGO_BUILD_JOBS=1` 环境变量）；前端采用零依赖 `.editorconfig` 而非新增 Prettier。
 - **M1 收口提交**：`src-tauri/icons/` 与 Milestone 1 全部代码一并纳入版本库并推送远端。
+
+---
+
+## 2026-12-26 — Milestone 2 / 3 / 4 全量落地（Atlas v0.1 功能闭环）
+
+- **后端（Rust / Tauri v2）**：
+  1. `db/mod.rs`：新增 `DbHandle`（`Arc<RwLock<Option<Db>>>`），日常读写持读锁借出池化连接，进程内安全恢复持写锁彻底排空并关闭连接池后再清理 `-wal/-shm`、原子替换 `.db` 并重连。
+  2. `domain/` 与 `services/`：完成 `ProjectService`（详情/更新/删除级联清 FTS 与 `entity_links`/组合筛选/批量计数）、`SkillService`（CRUD、别名查重匹配、`create_and_bind`、实战证据反查、事务化技能合并自动沉淀旧名至别名并迁移 `project_skills`/`pitfall_skills`/`entity_links`）、`AssetService`（魔数校验防 SVG 伪装、SHA-256 去重原子写盘、零依赖 `extract_asset_refs`、孤儿图片扫描清理）、`PitfallService`（渐进式创建、`resolved_at` 自动维护、多维筛选、一键提炼 STAR 草稿）、`DecisionService`（轻量 MADR、禁自引用替代、一键提炼 STAR 草稿）、`HarvestService`（强类型 STAR 四列与通用复盘）、`SearchService`（Token 级混合检索：`>=3` 字符走 FTS5 `trigram` 子查询交集，`<3` 字符转义 `LIKE ... ESCAPE '\'` 过滤，含全量重建）、`BackupService`（快照列表、手工保护快照、进程内 WAL 安全恢复）。
+  3. `exporter/`：`markdown.rs`（YAML Frontmatter 完整档案与简历 STAR 渲染器）、`archive.rs`（单文件/含图片目录 MD 导出、在线备份 `.zip` 归档打包、严格防 zip-slip 与炸弹上限的 `.zip` 导入与 `assets/` 原子交换、全量 JSON 导出）。
+  4. `commands/` 与 `lib.rs`：暴露全部 9 组共 45 个极薄 Tauri Commands（零 SQL、零业务规则），重新生成全量 `src/bindings.ts`。
+- **前端（React 19 / TS strict / Tiptap v3）**：
+  1. 基础层：Radix 轻量 UI 原语（`dialog`/`sheet`/`tabs`/`textarea`/`label`/`separator`/`confirm-dialog`）、`useAutoSave`（按 `dirtyKey` 分桶的 `Map` 防抖 + 切实体/卸载/关窗三层 flush）、`RelativeImage` NodeView（模型层锁死 `assets/<hash>.<ext>`，渲染层动态 `convertFileSrc`）、`MarkdownEditor`（`@tiptap/markdown` SSOT + lowlight 高亮 + 表格 + 粘贴截图）、主题切换（浅色/深色/跟随系统，首帧无闪）。
+  2. 业务视图：项目列表（网格/列表、筛选、置顶、新建弹窗）、项目工作台（头栏外链/本地目录、技术栈绑定条、4 Tab）、渐进式踩坑抽屉与全局踩坑库、轻量 MADR 卡片与四段抽屉、STAR 收获编辑与一键提炼闭环、技术栈词典（证据反查与合并弹窗）、`Cmd/Ctrl + K` 全局命令面板、Markdown 导出弹窗、数据备份与设置页。
+- **关键防坑**：
+  - `ProjectService::delete` 显式清理 `search_fts WHERE project_id = ?1` 与 `entity_links`，补足 SQLite 外键级联不会清理 FTS5 虚拟表的缺口。
+  - `specta` rc.29 将 Rust `f64` 导出为 `number | null`，前端字节统计与清理结果统一用 `?? 0` 安全处理。
+  - 各编辑抽屉采用 `hydratedIdRef` 防止自动保存刷新缓存时重置用户正在输入的草稿，并实现 ESLint `react-hooks/exhaustive-deps` 零警告。
+  - `zip 9` 的 `entry.name()` 返回 `Result<Cow<str>, ZipError>`；`rusqlite 0.43` 的 `stmt.column_names()` 直接返回迭代器。
+- **遗留说明**：Vite 单包体积约 1.38 MB（含 Tiptap/ProseMirror/lowlight 常见语言），本地桌面应用无网络加载瓶颈，后续按需再拆 chunk；真实项目数据人工 Dogfooding 与正式安装包（`pnpm tauri build`）待用户验收。

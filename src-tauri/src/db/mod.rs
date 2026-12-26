@@ -1,6 +1,9 @@
 //! 本地 SQLite 底座：版本化迁移、连接池、分级热备与安全恢复。
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, PoisonError, RwLock},
+};
 
 use r2d2::{Pool, PooledConnection};
 use r2d2_sqlite::SqliteConnectionManager;
@@ -92,6 +95,92 @@ impl Db {
     pub fn conn(&self) -> Result<PooledConnection<SqliteConnectionManager>, DbError> {
         Ok(self.pool.get()?)
     }
+}
+
+/// 可热替换的数据库句柄：日常读写持有读锁借出连接，安全恢复时持有写锁彻底排空并关闭连接池。
+///
+/// 通过读写锁在类型与运行期共同保证：执行 WAL 文件替换时不存在任何存活的连接句柄。
+#[derive(Clone)]
+pub struct DbHandle {
+    data_dir: PathBuf,
+    inner: Arc<RwLock<Option<Db>>>,
+}
+
+impl DbHandle {
+    pub fn open(data_dir: &Path) -> Result<Self, DbError> {
+        let db = Db::open(data_dir)?;
+        Ok(Self {
+            data_dir: data_dir.to_path_buf(),
+            inner: Arc::new(RwLock::new(Some(db))),
+        })
+    }
+
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
+
+    pub fn backups(&self) -> backup::Backups {
+        backup::Backups::new(&self.data_dir)
+    }
+
+    pub fn startup_warnings(&self) -> Result<Vec<String>, DbError> {
+        let guard = self.inner.read().unwrap_or_else(PoisonError::into_inner);
+        let db = guard.as_ref().ok_or_else(db_unavailable)?;
+        Ok(db.startup_warnings().to_vec())
+    }
+
+    pub fn db_path(&self) -> PathBuf {
+        self.data_dir.join(DB_FILE_NAME)
+    }
+
+    /// 借出一个池化连接执行闭包；闭包返回并归还连接后才释放读锁。
+    pub fn with_conn<T, E>(&self, f: impl FnOnce(&mut Connection) -> Result<T, E>) -> Result<T, E>
+    where
+        E: From<DbError>,
+    {
+        let guard = self.inner.read().unwrap_or_else(PoisonError::into_inner);
+        let db = guard.as_ref().ok_or_else(|| E::from(db_unavailable()))?;
+        let mut conn = db.conn()?;
+        f(&mut conn)
+    }
+
+    /// 排空并关闭连接池，执行恢复回调，再重新打开数据库。
+    ///
+    /// 回调内已无任何存活的 SQLite 连接，可安全清理 `-wal` / `-shm` 并原子替换主库。
+    pub fn replace_with(
+        &self,
+        op: impl FnOnce(&backup::Backups, &Path) -> Result<(), DbError>,
+    ) -> Result<Vec<String>, DbError> {
+        let mut guard = self.inner.write().unwrap_or_else(PoisonError::into_inner);
+        // 显式 drop 旧 Db（内含 r2d2 连接池），确保操作系统文件句柄立即释放
+        drop(guard.take());
+
+        let backups = backup::Backups::new(&self.data_dir);
+        let live_db = self.data_dir.join(DB_FILE_NAME);
+        let op_result = op(&backups, &live_db);
+
+        // 无论恢复回调成功还是失败，都尝试重新挂载数据库，避免应用长期停留在无连接状态
+        let reopened = Db::open(&self.data_dir);
+        match (op_result, reopened) {
+            (Ok(()), Ok(db)) => {
+                let warnings = db.startup_warnings().to_vec();
+                *guard = Some(db);
+                Ok(warnings)
+            }
+            (Err(err), Ok(db)) => {
+                *guard = Some(db);
+                Err(err)
+            }
+            (Ok(()), Err(err)) | (Err(err), Err(_)) => Err(err),
+        }
+    }
+}
+
+fn db_unavailable() -> DbError {
+    DbError::Io(std::io::Error::new(
+        std::io::ErrorKind::NotConnected,
+        "数据库连接池当前不可用",
+    ))
 }
 
 /// 每个连接建立后立即执行的 PRAGMA（AGENTS.md 4.1）。

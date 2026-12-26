@@ -1,26 +1,68 @@
 pub mod commands;
 pub mod db;
 pub mod domain;
+pub mod exporter;
 pub mod services;
 
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 use tauri::Manager;
 
-use crate::services::project_service::ProjectService;
+use crate::{
+    exporter::archive::ExportService,
+    services::{
+        asset_service::AssetService, backup_service::BackupService,
+        decision_service::DecisionService, harvest_service::HarvestService,
+        pitfall_service::PitfallService, project_service::ProjectService,
+        search_service::SearchService, skill_service::SkillService,
+    },
+};
 
 /// Tauri 全局共享状态，Command 通过 `State<'_, AppState>` 访问。
 pub struct AppState {
-    pub projects: ProjectService,
+    pub projects: Arc<ProjectService>,
+    pub skills: SkillService,
+    pub pitfalls: Arc<PitfallService>,
+    pub decisions: Arc<DecisionService>,
+    pub harvests: Arc<HarvestService>,
+    pub search: SearchService,
+    pub assets: AssetService,
+    pub backups: BackupService,
+    pub exporter: ExportService,
 }
 
 impl AppState {
     /// 打开（或新建）应用数据目录下的数据库，并组装全部 service。
     pub fn init(data_dir: &Path) -> domain::error::AppResult<Self> {
-        let db = db::Db::open(data_dir)?;
+        let db = db::DbHandle::open(data_dir)?;
         let events = domain::event::EventBus::new();
+
+        let projects = Arc::new(ProjectService::new(db.clone(), events.clone()));
+        let skills = SkillService::new(db.clone(), events.clone());
+        let pitfalls = Arc::new(PitfallService::new(db.clone(), events.clone()));
+        let decisions = Arc::new(DecisionService::new(db.clone(), events.clone()));
+        let harvests = Arc::new(HarvestService::new(db.clone(), events));
+        let search = SearchService::new(db.clone());
+        let assets = AssetService::new(db.clone());
+        let backups = BackupService::new(db.clone());
+        let exporter = ExportService::new(
+            db,
+            Arc::clone(&projects),
+            Arc::clone(&pitfalls),
+            Arc::clone(&decisions),
+            Arc::clone(&harvests),
+        );
+
         Ok(Self {
-            projects: ProjectService::new(db, events),
+            projects,
+            skills,
+            pitfalls,
+            decisions,
+            harvests,
+            search,
+            assets,
+            backups,
+            exporter,
         })
     }
 }
@@ -29,18 +71,69 @@ impl AppState {
 /// 保证导出的 TS 绑定与实际行为一致。
 fn ipc_builder() -> tauri_specta::Builder<tauri::Wry> {
     tauri_specta::Builder::<tauri::Wry>::new()
-        // 失败的调用返回 { status: "error", error } 而不是直接 reject，
-        // 错误类型才会出现在 TS 绑定里，前端才能按 code 穷举处理
         .error_handling(tauri_specta::ErrorHandlingMode::Result)
-        // AGENTS.md 4.3：大整数导出为 number。本版本的 API 名是 dangerously_cast_bigints_to_number
-        // （等价于旧文档里的 BigIntExportBehavior::Number）；超过 2^53 的整数会丢精度，
-        // 所以传输类型里应避免使用 i64 / u64
         .dangerously_cast_bigints_to_number()
-        // 领域类型没有使用分阶段的 serde 属性，关闭后不再生成 _Serialize / _Deserialize 双别名
         .disable_serde_phases()
         .commands(tauri_specta::collect_commands![
+            // Projects
             commands::project::create_project,
+            commands::project::get_project,
             commands::project::list_projects,
+            commands::project::list_project_cards,
+            commands::project::update_project,
+            commands::project::delete_project,
+            // Skills
+            commands::skill::create_skill,
+            commands::skill::list_skills,
+            commands::skill::search_skills,
+            commands::skill::get_skill_evidence,
+            commands::skill::update_skill,
+            commands::skill::delete_skill,
+            commands::skill::bind_skill_to_project,
+            commands::skill::create_and_bind_skill,
+            commands::skill::unbind_skill_from_project,
+            commands::skill::update_project_skill_note,
+            commands::skill::merge_skills,
+            // Pitfalls
+            commands::pitfall::create_pitfall,
+            commands::pitfall::get_pitfall,
+            commands::pitfall::list_pitfalls,
+            commands::pitfall::update_pitfall,
+            commands::pitfall::delete_pitfall,
+            commands::pitfall::extract_star_from_pitfall,
+            // Decisions
+            commands::decision::create_decision,
+            commands::decision::get_decision,
+            commands::decision::list_decisions,
+            commands::decision::update_decision,
+            commands::decision::delete_decision,
+            commands::decision::extract_star_from_decision,
+            // Harvests
+            commands::harvest::create_harvest,
+            commands::harvest::get_harvest,
+            commands::harvest::list_harvests,
+            commands::harvest::update_harvest,
+            commands::harvest::delete_harvest,
+            // Search
+            commands::search::search_global,
+            commands::search::rebuild_search_index,
+            // Assets
+            commands::asset::save_image_asset,
+            commands::asset::scan_orphan_assets,
+            commands::asset::cleanup_orphan_assets,
+            // Export
+            commands::export::preview_project_markdown,
+            commands::export::export_project_markdown,
+            commands::export::export_full_zip,
+            commands::export::import_full_zip,
+            commands::export::export_full_json,
+            // Backup & system paths
+            commands::backup::list_backups,
+            commands::backup::create_manual_backup,
+            commands::backup::restore_backup_snapshot,
+            commands::backup::get_startup_warnings,
+            commands::backup::get_data_dir,
+            commands::backup::open_local_path,
         ])
 }
 
@@ -48,7 +141,6 @@ fn ipc_builder() -> tauri_specta::Builder<tauri::Wry> {
 pub fn run() -> tauri::Result<()> {
     let builder = ipc_builder();
     tauri::Builder::default()
-        // 插件必须先在此 init，capabilities 里声明的对应权限才会在运行时生效
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(builder.invoke_handler())
@@ -63,7 +155,6 @@ pub fn run() -> tauri::Result<()> {
 #[cfg(test)]
 mod tests {
     /// 通过 `cargo test` 无头生成并校验 `src/bindings.ts`（AGENTS.md 4.3）。
-    /// 路径相对于 `src-tauri/`（Cargo 的 manifest 目录）。
     #[test]
     fn export_bindings() {
         super::ipc_builder()

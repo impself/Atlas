@@ -1,0 +1,631 @@
+//! 导出与归档服务：单项目 MD（含图片子集）、全量 `.zip` 归档导入导出、可读全量 JSON 导出。
+
+use std::{
+    fs::{self, File},
+    io::Read,
+    path::{Component, Path, PathBuf},
+    time::Duration,
+};
+
+use rusqlite::{Connection, OpenFlags, backup::Backup};
+use serde::Serialize;
+use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
+
+use crate::db::{DB_FILE_NAME, DbHandle};
+use crate::domain::{
+    error::{AppError, AppResult},
+    pitfall::PitfallFilter,
+};
+use crate::exporter::markdown::{
+    ExportMode, ProjectExportBundle, RenderedMarkdown, render_project_markdown,
+};
+use crate::services::{
+    asset_service::{ASSET_DIR_NAME, is_allowed_image_ext, is_safe_single_segment},
+    decision_service::DecisionService,
+    harvest_service::HarvestService,
+    pitfall_service::PitfallService,
+    project_service::ProjectService,
+};
+
+const MAX_ZIP_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_ZIP_DB_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_ZIP_ASSET_BYTES: u64 = 25 * 1024 * 1024;
+
+/// 归档导入结果。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct ImportZipResult {
+    pub restored_assets: u32,
+    pub warnings: Vec<String>,
+}
+
+/// 项目导出结果。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct ExportProjectResult {
+    pub output_path: String,
+    pub copied_assets: u32,
+}
+
+pub struct ExportService {
+    db: DbHandle,
+    projects: std::sync::Arc<ProjectService>,
+    pitfalls: std::sync::Arc<PitfallService>,
+    decisions: std::sync::Arc<DecisionService>,
+    harvests: std::sync::Arc<HarvestService>,
+}
+
+impl ExportService {
+    pub fn new(
+        db: DbHandle,
+        projects: std::sync::Arc<ProjectService>,
+        pitfalls: std::sync::Arc<PitfallService>,
+        decisions: std::sync::Arc<DecisionService>,
+        harvests: std::sync::Arc<HarvestService>,
+    ) -> Self {
+        Self {
+            db,
+            projects,
+            pitfalls,
+            decisions,
+            harvests,
+        }
+    }
+
+    pub fn preview_project_markdown(
+        &self,
+        project_id: &str,
+        mode: ExportMode,
+    ) -> AppResult<RenderedMarkdown> {
+        let bundle = self.load_bundle(project_id)?;
+        Ok(render_project_markdown(&bundle, mode))
+    }
+
+    /// 导出项目 Markdown：单文件模式直接写入 `dest_path`；含图片模式在 `dest_path` 目录下写入
+    /// `<安全项目名>.md` 与引用的 `assets/<hash>.<ext>` 子集。
+    pub fn export_project_markdown(
+        &self,
+        project_id: &str,
+        mode: ExportMode,
+        dest_path: &Path,
+        include_assets: bool,
+    ) -> AppResult<ExportProjectResult> {
+        let bundle = self.load_bundle(project_id)?;
+        let rendered = render_project_markdown(&bundle, mode);
+
+        if !include_assets {
+            if let Some(parent) = dest_path.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|err| AppError::Internal(format!("创建导出目录失败: {err}")))?;
+            }
+            fs::write(dest_path, rendered.markdown.as_bytes())
+                .map_err(|err| AppError::Internal(format!("写入 Markdown 文件失败: {err}")))?;
+            return Ok(ExportProjectResult {
+                output_path: dest_path.display().to_string(),
+                copied_assets: 0,
+            });
+        }
+
+        let dir_name = sanitize_file_stem(&bundle.project.name);
+        let export_dir = dest_path.join(&dir_name);
+        fs::create_dir_all(&export_dir)
+            .map_err(|err| AppError::Internal(format!("创建导出目录失败: {err}")))?;
+        let suffix = match mode {
+            ExportMode::Archive => "archive",
+            ExportMode::ResumeStar => "resume-star",
+        };
+        let md_path = export_dir.join(format!("{dir_name}-{suffix}.md"));
+        fs::write(&md_path, rendered.markdown.as_bytes())
+            .map_err(|err| AppError::Internal(format!("写入 Markdown 文件失败: {err}")))?;
+
+        let source_assets = self.db.data_dir().join(ASSET_DIR_NAME);
+        let mut copied_assets: u32 = 0;
+        if !rendered.asset_refs.is_empty() {
+            let dest_assets = export_dir.join(ASSET_DIR_NAME);
+            fs::create_dir_all(&dest_assets)
+                .map_err(|err| AppError::Internal(format!("创建图片导出目录失败: {err}")))?;
+            for rel in &rendered.asset_refs {
+                if let Some(file_name) = rel.strip_prefix("assets/")
+                    && is_safe_single_segment(file_name)
+                {
+                    let src = source_assets.join(file_name);
+                    if src.is_file() {
+                        fs::copy(&src, dest_assets.join(file_name)).map_err(|err| {
+                            AppError::Internal(format!("复制引用图片失败: {err}"))
+                        })?;
+                        copied_assets += 1;
+                    }
+                }
+            }
+        }
+
+        Ok(ExportProjectResult {
+            output_path: md_path.display().to_string(),
+            copied_assets,
+        })
+    }
+
+    /// 导出包含一致性 `atlas.db` 快照与全部 `assets/` 的 `.zip` 归档包。
+    pub fn export_full_zip(&self, dest_zip: &Path) -> AppResult<String> {
+        if let Some(parent) = dest_zip.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|err| AppError::Internal(format!("创建归档目录失败: {err}")))?;
+        }
+        let temp_dir = std::env::temp_dir().join(format!("atlas-zip-out-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&temp_dir)
+            .map_err(|err| AppError::Internal(format!("创建临时目录失败: {err}")))?;
+        let snap_path = temp_dir.join(DB_FILE_NAME);
+        let mut staging_name = dest_zip.as_os_str().to_os_string();
+        staging_name.push(".tmp");
+        let staging_zip = PathBuf::from(staging_name);
+
+        let result = (|| -> AppResult<()> {
+            // 通过 SQLite Online Backup API 生成一致性快照，避免 WAL 脏页
+            self.db.with_conn(|source| {
+                let mut destination = Connection::open(&snap_path)?;
+                let backup = Backup::new(source, &mut destination)?;
+                backup.run_to_completion(256, Duration::from_millis(5), None)?;
+                Ok::<(), AppError>(())
+            })?;
+
+            let file = File::create(&staging_zip)
+                .map_err(|err| AppError::Internal(format!("创建归档文件失败: {err}")))?;
+            let mut zip = ZipWriter::new(file);
+            let options =
+                SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+
+            write_file_to_zip(&mut zip, DB_FILE_NAME, &snap_path, options)?;
+
+            let assets_dir = self.db.data_dir().join(ASSET_DIR_NAME);
+            if assets_dir.is_dir() {
+                for entry in fs::read_dir(&assets_dir)
+                    .map_err(|err| AppError::Internal(format!("读取图片目录失败: {err}")))?
+                {
+                    let entry = entry
+                        .map_err(|err| AppError::Internal(format!("读取图片项失败: {err}")))?;
+                    let path = entry.path();
+                    if !path.is_file() {
+                        continue;
+                    }
+                    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                        continue;
+                    };
+                    if name.ends_with(".tmp") || !is_safe_single_segment(name) {
+                        continue;
+                    }
+                    let entry_name = format!("{ASSET_DIR_NAME}/{name}");
+                    write_file_to_zip(&mut zip, &entry_name, &path, options)?;
+                }
+            }
+            zip.finish()
+                .map_err(|err| AppError::Internal(format!("写入归档尾失败: {err}")))?;
+            fs::rename(&staging_zip, dest_zip)
+                .map_err(|err| AppError::Internal(format!("保存归档文件失败: {err}")))?;
+            Ok(())
+        })();
+
+        let _ = fs::remove_dir_all(&temp_dir);
+        if result.is_err() {
+            let _ = fs::remove_file(&staging_zip);
+        }
+        result?;
+        Ok(dest_zip.display().to_string())
+    }
+
+    /// 安全导入 `.zip` 全量归档包（严格防 zip-slip、校验 SQLite 完整性与核心表、排空连接池后原子替换）。
+    pub fn import_full_zip(&self, zip_path: &Path) -> AppResult<ImportZipResult> {
+        if !zip_path.is_file() {
+            return Err(AppError::NotFound(format!(
+                "归档文件不存在: {}",
+                zip_path.display()
+            )));
+        }
+        let temp_dir = std::env::temp_dir().join(format!("atlas-zip-in-{}", uuid::Uuid::new_v4()));
+        let staged_assets = temp_dir.join(ASSET_DIR_NAME);
+        let staged_db = temp_dir.join(DB_FILE_NAME);
+        let result = (|| -> AppResult<ImportZipResult> {
+            fs::create_dir_all(&staged_assets)
+                .map_err(|err| AppError::Internal(format!("创建解压目录失败: {err}")))?;
+
+            let file = File::open(zip_path)
+                .map_err(|err| AppError::Internal(format!("打开归档文件失败: {err}")))?;
+            let mut archive = ZipArchive::new(file)
+                .map_err(|err| AppError::Validation(format!("无效的 zip 归档文件: {err}")))?;
+
+            let mut total_bytes: u64 = 0;
+            let mut has_db = false;
+            let mut asset_count: u32 = 0;
+
+            for idx in 0..archive.len() {
+                let mut entry = archive
+                    .by_index(idx)
+                    .map_err(|err| AppError::Validation(format!("读取归档条目失败: {err}")))?;
+                if entry.is_dir() {
+                    continue;
+                }
+                let raw_name = entry
+                    .name()
+                    .map_err(|err| AppError::Validation(format!("读取归档文件名失败: {err}")))?
+                    .replace('\\', "/");
+                validate_zip_entry_path(&raw_name)?;
+
+                let (dest_path, max_size) = if raw_name == DB_FILE_NAME {
+                    has_db = true;
+                    (staged_db.clone(), MAX_ZIP_DB_BYTES)
+                } else if let Some(file_name) = raw_name.strip_prefix("assets/") {
+                    asset_count += 1;
+                    (staged_assets.join(file_name), MAX_ZIP_ASSET_BYTES)
+                } else {
+                    return Err(AppError::Validation(format!(
+                        "归档包含未授权路径: {raw_name}"
+                    )));
+                };
+
+                let written = copy_limited(&mut entry, &dest_path, max_size)?;
+                total_bytes = total_bytes.saturating_add(written);
+                if total_bytes > MAX_ZIP_TOTAL_BYTES {
+                    return Err(AppError::Validation("归档解压体积超过 512 MB 上限".into()));
+                }
+            }
+
+            if !has_db {
+                return Err(AppError::Validation("归档中缺少 atlas.db".into()));
+            }
+            verify_atlas_db(&staged_db)?;
+
+            let data_dir = self.db.data_dir().to_path_buf();
+            let warnings = self.db.replace_with(|backups, live_db| {
+                // 导入前先为现有主库留一份强备保护网（失败则中止导入）
+                if live_db.is_file() {
+                    backups.pre_migration(live_db)?;
+                }
+                backups.restore(&staged_db, live_db)?;
+                replace_assets_dir(&data_dir, &staged_assets).map_err(|err| {
+                    crate::db::DbError::Io(std::io::Error::other(err.to_string()))
+                })?;
+                Ok(())
+            })?;
+
+            Ok(ImportZipResult {
+                restored_assets: asset_count,
+                warnings,
+            })
+        })();
+
+        let _ = fs::remove_dir_all(&temp_dir);
+        result
+    }
+
+    /// 导出可读的全量 JSON 归档（覆盖全部核心业务表）。
+    pub fn export_full_json(&self, dest_path: &Path) -> AppResult<String> {
+        let json = self.db.with_conn(|conn| {
+            let dump = serde_json::json!({
+                "format": "atlas-json-v1",
+                "exported_at": crate::domain::now_utc_rfc3339(),
+                "projects": query_table_json(conn, "projects")?,
+                "skills": query_table_json(conn, "skills")?,
+                "project_skills": query_table_json(conn, "project_skills")?,
+                "pitfalls": query_table_json(conn, "pitfalls")?,
+                "pitfall_skills": query_table_json(conn, "pitfall_skills")?,
+                "decisions": query_table_json(conn, "decisions")?,
+                "harvests": query_table_json(conn, "harvests")?,
+                "entity_links": query_table_json(conn, "entity_links")?,
+            });
+            serde_json::to_string_pretty(&dump)
+                .map_err(|err| AppError::Internal(format!("序列化 JSON 失败: {err}")))
+        })?;
+        if let Some(parent) = dest_path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|err| AppError::Internal(format!("创建导出目录失败: {err}")))?;
+        }
+        fs::write(dest_path, json.as_bytes())
+            .map_err(|err| AppError::Internal(format!("写入 JSON 文件失败: {err}")))?;
+        Ok(dest_path.display().to_string())
+    }
+
+    fn load_bundle(&self, project_id: &str) -> AppResult<ProjectExportBundle> {
+        let card = self.projects.get(project_id)?;
+        let pitfalls = self.pitfalls.list(PitfallFilter {
+            project_id: Some(project_id.to_owned()),
+            ..Default::default()
+        })?;
+        let decisions = self.decisions.list_for_project(project_id)?;
+        let harvests = self.harvests.list_for_project(project_id, None)?;
+        Ok(ProjectExportBundle {
+            project: card.project,
+            skills: card.skills,
+            pitfalls,
+            decisions,
+            harvests,
+        })
+    }
+}
+
+fn validate_zip_entry_path(raw: &str) -> AppResult<()> {
+    if raw.is_empty() || raw.starts_with('/') || raw.contains(':') || raw.contains('\0') {
+        return Err(AppError::Validation(format!("非法归档路径: {raw}")));
+    }
+    let path = Path::new(raw);
+    for component in path.components() {
+        if !matches!(component, Component::Normal(_)) {
+            return Err(AppError::Validation(format!("检测到非法路径跳转: {raw}")));
+        }
+    }
+    if raw == DB_FILE_NAME {
+        return Ok(());
+    }
+    if let Some(name) = raw.strip_prefix("assets/")
+        && is_safe_single_segment(name)
+        && Path::new(name)
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(is_allowed_image_ext)
+    {
+        return Ok(());
+    }
+    Err(AppError::Validation(format!("归档包含不支持的文件: {raw}")))
+}
+
+fn copy_limited(reader: &mut impl Read, dest: &Path, max_bytes: u64) -> AppResult<u64> {
+    let mut out =
+        File::create(dest).map_err(|err| AppError::Internal(format!("创建解压文件失败: {err}")))?;
+    let mut limited = reader.take(max_bytes + 1);
+    let written = std::io::copy(&mut limited, &mut out)
+        .map_err(|err| AppError::Internal(format!("写入解压文件失败: {err}")))?;
+    if written > max_bytes {
+        let _ = fs::remove_file(dest);
+        return Err(AppError::Validation("归档内单个文件超出大小上限".into()));
+    }
+    Ok(written)
+}
+
+fn verify_atlas_db(db_path: &Path) -> AppResult<()> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = Connection::open_with_flags(db_path, flags)
+        .map_err(|err| AppError::Validation(format!("归档内数据库无法打开: {err}")))?;
+    let verdict: String = conn
+        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+        .map_err(|err| AppError::Validation(format!("数据库完整性检查失败: {err}")))?;
+    if verdict != "ok" {
+        return Err(AppError::Validation(format!("归档数据库已损坏: {verdict}")));
+    }
+    let has_projects: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'projects'",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|err| AppError::Validation(format!("归档数据库结构校验失败: {err}")))?;
+    if has_projects != 1 {
+        return Err(AppError::Validation(
+            "归档数据库不是有效的 Atlas 数据文件".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// 在同级目录先拷贝到 `assets.staging`，再原子交换 `assets` 目录（失败时自动回滚）。
+fn replace_assets_dir(data_dir: &Path, staged_assets: &Path) -> AppResult<()> {
+    let live_assets = data_dir.join(ASSET_DIR_NAME);
+    let staging = data_dir.join("assets.staging");
+    let backup_old = data_dir.join("assets.old");
+
+    let _ = fs::remove_dir_all(&staging);
+    let _ = fs::remove_dir_all(&backup_old);
+    fs::create_dir_all(&staging)
+        .map_err(|err| AppError::Internal(format!("创建图片暂存目录失败: {err}")))?;
+
+    if staged_assets.is_dir() {
+        for entry in fs::read_dir(staged_assets)
+            .map_err(|err| AppError::Internal(format!("读取解压图片目录失败: {err}")))?
+        {
+            let entry =
+                entry.map_err(|err| AppError::Internal(format!("读取解压图片项失败: {err}")))?;
+            let path = entry.path();
+            if path.is_file()
+                && let Some(name) = path.file_name()
+            {
+                fs::copy(&path, staging.join(name))
+                    .map_err(|err| AppError::Internal(format!("暂存图片失败: {err}")))?;
+            }
+        }
+    }
+
+    let had_live = live_assets.exists();
+    if had_live {
+        fs::rename(&live_assets, &backup_old)
+            .map_err(|err| AppError::Internal(format!("备份旧图片目录失败: {err}")))?;
+    }
+    if let Err(err) = fs::rename(&staging, &live_assets) {
+        if had_live {
+            let _ = fs::rename(&backup_old, &live_assets);
+        }
+        let _ = fs::remove_dir_all(&staging);
+        return Err(AppError::Internal(format!("替换图片目录失败: {err}")));
+    }
+    if had_live {
+        let _ = fs::remove_dir_all(&backup_old);
+    }
+    Ok(())
+}
+
+fn write_file_to_zip(
+    zip: &mut ZipWriter<File>,
+    entry_name: &str,
+    path: &Path,
+    options: SimpleFileOptions,
+) -> AppResult<()> {
+    zip.start_file(entry_name, options)
+        .map_err(|err| AppError::Internal(format!("创建归档条目失败: {err}")))?;
+    let mut file =
+        File::open(path).map_err(|err| AppError::Internal(format!("读取待归档文件失败: {err}")))?;
+    std::io::copy(&mut file, zip)
+        .map_err(|err| AppError::Internal(format!("写入归档数据失败: {err}")))?;
+    Ok(())
+}
+
+fn query_table_json(conn: &Connection, table: &str) -> AppResult<Vec<serde_json::Value>> {
+    let mut stmt = conn.prepare(&format!("SELECT * FROM {table}"))?;
+    let col_names: Vec<String> = stmt.column_names().map(str::to_owned).collect();
+    let rows = stmt.query_map([], |row| {
+        let mut obj = serde_json::Map::new();
+        for (idx, name) in col_names.iter().enumerate() {
+            let val = match row.get_ref(idx)? {
+                rusqlite::types::ValueRef::Null => serde_json::Value::Null,
+                rusqlite::types::ValueRef::Integer(i) => serde_json::json!(i),
+                rusqlite::types::ValueRef::Real(f) => serde_json::json!(f),
+                rusqlite::types::ValueRef::Text(t) => {
+                    serde_json::json!(String::from_utf8_lossy(t).into_owned())
+                }
+                rusqlite::types::ValueRef::Blob(b) => serde_json::json!(hex::encode(b)),
+            };
+            obj.insert(name.clone(), val);
+        }
+        Ok(serde_json::Value::Object(obj))
+    })?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+fn sanitize_file_stem(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, '-' | '_' | ' ') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.');
+    if trimmed.is_empty() {
+        "atlas-project".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, io::Write, path::PathBuf, sync::Arc};
+
+    use zip::{ZipWriter, write::SimpleFileOptions};
+
+    use super::{ExportService, validate_zip_entry_path};
+    use crate::db::DbHandle;
+    use crate::domain::{error::AppError, event::EventBus, project::CreateProjectInput};
+    use crate::exporter::markdown::ExportMode;
+    use crate::services::{
+        asset_service::AssetService, decision_service::DecisionService,
+        harvest_service::HarvestService, pitfall_service::PitfallService,
+        project_service::ProjectService,
+    };
+
+    const PNG_BYTES: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 7, 7, 7];
+
+    #[test]
+    fn zip_entry_validator_blocks_traversal_and_unexpected_files() {
+        assert!(validate_zip_entry_path("atlas.db").is_ok());
+        assert!(validate_zip_entry_path("assets/abc.png").is_ok());
+        assert!(validate_zip_entry_path("../atlas.db").is_err());
+        assert!(validate_zip_entry_path("assets/../../evil.png").is_err());
+        assert!(validate_zip_entry_path("assets/evil.svg").is_err());
+        assert!(validate_zip_entry_path("C:/windows/atlas.db").is_err());
+        assert!(validate_zip_entry_path("random.txt").is_err());
+    }
+
+    #[test]
+    fn full_zip_round_trip_restores_db_and_assets_and_exports_json() {
+        let root: PathBuf =
+            std::env::temp_dir().join(format!("atlas-export-{}", uuid::Uuid::new_v4()));
+        let db = DbHandle::open(&root.join("data")).expect("open db");
+        let events = EventBus::new();
+        let projects = Arc::new(ProjectService::new(db.clone(), events.clone()));
+        let pitfalls = Arc::new(PitfallService::new(db.clone(), events.clone()));
+        let decisions = Arc::new(DecisionService::new(db.clone(), events.clone()));
+        let harvests = Arc::new(HarvestService::new(db.clone(), events));
+        let assets = AssetService::new(db.clone());
+        let exporter = ExportService::new(
+            db.clone(),
+            Arc::clone(&projects),
+            Arc::clone(&pitfalls),
+            Arc::clone(&decisions),
+            Arc::clone(&harvests),
+        );
+
+        let img_rel = assets.save_image(PNG_BYTES, None).expect("save img");
+        let p1 = projects
+            .create(CreateProjectInput {
+                name: "原始项目".into(),
+                summary: "归档前".into(),
+                ..Default::default()
+            })
+            .expect("create");
+        projects
+            .update(
+                &p1.id,
+                crate::domain::project::UpdateProjectInput {
+                    overview_md: Some(format!("![img]({img_rel})")),
+                    ..Default::default()
+                },
+            )
+            .expect("update");
+
+        let zip_path = root.join("backup.zip");
+        exporter.export_full_zip(&zip_path).expect("export zip");
+
+        let exported_md = exporter
+            .export_project_markdown(&p1.id, ExportMode::Archive, &root.join("out"), true)
+            .expect("export md");
+        assert_eq!(exported_md.copied_assets, 1);
+
+        let json_path = root.join("dump.json");
+        exporter.export_full_json(&json_path).expect("export json");
+        assert!(
+            fs::read_to_string(&json_path)
+                .expect("read")
+                .contains("原始项目")
+        );
+
+        // 修改数据并删除本地图片，模拟误删后从 zip 完整恢复
+        projects
+            .create(CreateProjectInput {
+                name: "归档后新增".into(),
+                ..Default::default()
+            })
+            .expect("p2");
+        fs::remove_dir_all(root.join("data").join("assets")).expect("rm assets");
+
+        let imported = exporter.import_full_zip(&zip_path).expect("import zip");
+        assert_eq!(imported.restored_assets, 1);
+        let names: Vec<String> = projects
+            .list()
+            .expect("list")
+            .into_iter()
+            .map(|p| p.name)
+            .collect();
+        assert_eq!(names, ["原始项目"]);
+        assert!(root.join("data").join(&img_rel).is_file());
+
+        // 构造含 zip-slip 条目的恶意包，必须拒绝
+        let evil_zip = root.join("evil.zip");
+        {
+            let mut z = ZipWriter::new(fs::File::create(&evil_zip).expect("create evil"));
+            z.start_file("../escape.txt", SimpleFileOptions::default())
+                .expect("start");
+            z.write_all(b"boom").expect("write");
+            z.finish().expect("finish");
+        }
+        assert!(matches!(
+            exporter.import_full_zip(&evil_zip),
+            Err(AppError::Validation(_))
+        ));
+
+        drop(exporter);
+        drop(assets);
+        drop(harvests);
+        drop(decisions);
+        drop(pitfalls);
+        drop(projects);
+        drop(db);
+        fs::remove_dir_all(&root).expect("clean up");
+    }
+}
