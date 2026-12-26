@@ -12,11 +12,11 @@
 
 | 侧 | 核心依赖 | 用途与关键配置 |
 | :--- | :--- | :--- |
-| **Rust 桌面容器** | `tauri` v2 (`protocol-asset`), `tauri-plugin-dialog`, `tauri-plugin-opener`, `tauri-plugin-fs` | 桌面窗口、本地图片安全协议、原生保存弹窗、默认浏览器打开外链 |
-| **强类型 IPC** | `specta`, `tauri-specta`, `specta-typescript` | 精确锁定配套版本（开启 `uuid`、`chrono` 特性，配置 `BigIntExportBehavior::Number`），支持 `cargo test` 无头导出 `src/bindings.ts` |
-| **存储、并发与归档** | `rusqlite` (`bundled`, `backup`), `r2d2`, `r2d2_sqlite`, `rusqlite_migration`, `uuid` (`v7`, `serde`), `chrono` (`serde`), `sha2`, `hex`, `zip`, `thiserror`, `serde`, `serde_json` | 嵌入式 SQLite、连接池与统一 PRAGMA 注入、版本化迁移、UUIDv7、图片 SHA-256 去重、`.zip` 整包备份归档、结构化错误 |
-| **前端框架生态** | React 19, TypeScript (`strict`), Vite, Tailwind CSS v4, `shadcn/ui`, `@tanstack/react-query`, `zustand`, `react-router-dom` | UI 组件体系、异步服务端状态缓存与失效、纯 UI 状态管理、视图路由 |
-| **编辑器与命令面板** | **Tiptap v3** (`@tiptap/react`, `@tiptap/starter-kit`, **`@tiptap/markdown`**, `@tiptap/extension-image`, `@tiptap/extension-table`, `@tiptap/extension-code-block-lowlight`), `lowlight`, `cmdk`, `lucide-react` | 纯净 GFM Markdown 单一真源双向编辑、相对路径图片 `NodeView` 隔离渲染、代码块高亮、`Cmd/Ctrl + K` 命令面板 |
+| **Rust 桌面容器** | `tauri` v2 (`protocol-asset`), `tauri-plugin-dialog`, `tauri-plugin-opener`（`tauri-plugin-fs` 暂不声明：文件读写统一走 Rust 命令，出现前端直读文件的需求时再加） | 桌面窗口、本地图片安全协议、原生保存弹窗、默认浏览器打开外链 |
+| **强类型 IPC** | `specta`, `tauri-specta`, `specta-typescript` | 精确锁定配套版本（已锁 `tauri-specta =2.0.0-rc.30` / `specta =2.0.0-rc.29`（特性 `uuid1`、`chrono04`）/ `specta-typescript =0.0.16`；配置大整数导出为 number（本版本 API 为 `dangerously_cast_bigints_to_number`）），支持 `cargo test` 无头导出 `src/bindings.ts` |
+| **存储、并发与归档** | `rusqlite` (`bundled`, `backup`), `r2d2`, `r2d2_sqlite`, `rusqlite_migration`, `uuid` (`v7`, `serde`), `chrono` (`serde`), `sha2`, `hex`, `zip`, `thiserror`, `serde`, `serde_json`（`rusqlite 0.43` 与 `r2d2_sqlite 0.38` / `rusqlite_migration 2.9` 对齐；`zip` 关默认特性仅开 `deflate`；`sha2 0.11` 与 tauri 对齐） | 嵌入式 SQLite、连接池与统一 PRAGMA 注入、版本化迁移、UUIDv7、图片 SHA-256 去重、`.zip` 整包备份归档、结构化错误 |
+| **前端框架生态** | React 19, TypeScript (`strict`), Vite, Tailwind CSS v4, `shadcn/ui` 4.x（`radix` 底层库 + `vega` 预设）, `@tanstack/react-query`, `zustand`, `react-router-dom` | UI 组件体系、异步服务端状态缓存与失效、纯 UI 状态管理、视图路由 |
+| **编辑器与命令面板** | **Tiptap v3**（全家精确锁定 `3.35.3`） (`@tiptap/react`, `@tiptap/starter-kit`, **`@tiptap/markdown`**, `@tiptap/extension-image`, `@tiptap/extension-table`, `@tiptap/extension-code-block-lowlight`), `lowlight`, `cmdk`, `lucide-react` | 纯净 GFM Markdown 单一真源双向编辑、相对路径图片 `NodeView` 隔离渲染、代码块高亮、`Cmd/Ctrl + K` 命令面板 |
 
 ---
 
@@ -30,14 +30,14 @@
 
 - [x] **Step 1.1a**：初始化 Tauri v2 + React 19 / TS (`strict`) + Tailwind CSS v4 基础脚手架与 `package.json` 跨平台质量门禁脚本（`typecheck` / `lint` / `check:rust` / `verify`）。
 - [x] **Step 1.1b**：引入 `shadcn/ui` 基础配置、核心前端 npm 依赖、Rust `Cargo.toml` 锁定依赖清单及 `src-tauri/capabilities/default.json` 最小权限基线（纯依赖与配置，不含业务逻辑）。（已落地：shadcn 4.x `radix` 底层库 + `vega` 预设；`assetProtocol` scope 与 CSP `img-src` 安全边界同步配置；`tauri-plugin-fs` 暂不声明，详见 DEVLOG）
-- [ ] **Step 1.2a `[Core]`**：编写 `db/migrations/001_core_tables.sql`（`projects`、`skills`、`project_skills`、`entity_links` 四张基础表与索引）及 `rusqlite_migration` 加载器单元测试。
-- [ ] **Step 1.2b `[Core]`**：编写 `db/migrations/002_assets_and_fts.sql`（`pitfalls`、`pitfall_skills`、`decisions`、`harvests` 四张资产表与 `search_fts` trigram 虚拟表）及外键级联约束单元测试。
-- [ ] **Step 1.2c `[Core]`**：实现 `db/mod.rs` 连接池管理器（基于 `r2d2_sqlite` `with_init` 统一注入 `busy_timeout=5000ms`、`WAL`、`synchronous=NORMAL`、`foreign_keys=ON`，初始化 `$APPDATA` 目录并接入迁移）及连接属性单测。
-- [ ] **Step 1.3a `[Core]`**：实现 `db/backup.rs`（`daily` 当日去重热备保留 14 份、`pending_migrations > 0` 按需 `pre-migration` 强备保留 5 份、内置排空连接池并清理 `-wal/-shm` 的安全恢复逻辑）及备份恢复闭环单测。
-- [ ] **Step 1.4a `[Core]`**：定义 `domain/error.rs`（带 `code` 判别标签的 `AppError`）、`domain/event.rs`（`DomainEvent` 轻量派发占位）与 `services/search_indexer.rs`（接收 `&Transaction` 的通用 `upsert_fts` / `delete_fts` + 事务单测）。
-- [ ] **Step 1.4b `[Core]`**：定义 `domain/project.rs` 与最小 `ProjectService`（`create` / `list`，在同一写事务内同步调用 `SearchIndexer` 并派发 `DomainEvent`）+ 单元测试。
-- [ ] **Step 1.4c**：集成 `tauri-specta`（配置 `BigIntExportBehavior::Number` 与 `#[test] fn export_bindings()` 无头导出测试），暴露最小 Project Commands 并生成第一版 `src/bindings.ts`。
-- [ ] **Step 1.5a**：搭建前端三段式工作台外壳（可折叠侧边栏、路由骨架、React Query Provider、Zustand 脏状态表与 Tauri `onCloseRequested` 关窗 flush 拦截器）并跑通项目列表读写冒烟。
+- [x] **Step 1.2a `[Core]`**：编写 `db/migrations/001_core_tables.sql`（`projects`、`skills`、`project_skills`、`entity_links` 四张基础表与索引）及 `rusqlite_migration` 加载器单元测试。
+- [x] **Step 1.2b `[Core]`**：编写 `db/migrations/002_assets_and_fts.sql`（`pitfalls`、`pitfall_skills`、`decisions`、`harvests` 四张资产表与 `search_fts` trigram 虚拟表）及外键级联约束单元测试。
+- [x] **Step 1.2c `[Core]`**：实现 `db/mod.rs` 连接池管理器（基于 `r2d2_sqlite` `with_init` 统一注入 `busy_timeout=5000ms`、`WAL`、`synchronous=NORMAL`、`foreign_keys=ON`，初始化 `$APPDATA` 目录并接入迁移）及连接属性单测。
+- [x] **Step 1.3a `[Core]`**：实现 `db/backup.rs`（`daily` 当日去重热备保留 14 份、`pending_migrations > 0` 按需 `pre-migration` 强备保留 5 份、内置排空连接池并清理 `-wal/-shm` 的安全恢复逻辑）及备份恢复闭环单测。
+- [x] **Step 1.4a `[Core]`**：定义 `domain/error.rs`（带 `code` 判别标签的 `AppError`）、`domain/event.rs`（`DomainEvent` 轻量派发占位）与 `services/search_indexer.rs`（接收 `&Transaction` 的通用 `upsert_fts` / `delete_fts` + 事务单测）。
+- [x] **Step 1.4b `[Core]`**：定义 `domain/project.rs` 与最小 `ProjectService`（`create` / `list`，在同一写事务内同步调用 `SearchIndexer` 并派发 `DomainEvent`）+ 单元测试。
+- [x] **Step 1.4c**：集成 `tauri-specta`（配置 `BigIntExportBehavior::Number` 与 `#[test] fn export_bindings()` 无头导出测试），暴露最小 Project Commands 并生成第一版 `src/bindings.ts`。
+- [x] **Step 1.5a**：搭建前端三段式工作台外壳（可折叠侧边栏、路由骨架、React Query Provider、Zustand 脏状态表与 Tauri `onCloseRequested` 关窗 flush 拦截器）并跑通项目列表读写冒烟。
 
 ---
 

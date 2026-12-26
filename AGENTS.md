@@ -21,16 +21,19 @@
 docs/                             # 项目规格与单一开发演进日志
 ├── PRD.md                        # 产品需求文档
 ├── PLAN.md                       # 里程碑与原子步骤追踪清单
-└── DEVLOG.md                     # 单一增量开发演进记录（禁止每步拆散生成碎片 md）
+├── DEVLOG.md                     # 单一增量开发演进记录（禁止每步拆散生成碎片 md）
+└── LEARNING.md                   # 单一持续积累的伴学笔记（Rust / Tauri / 工程机制）；每步教学内容同步沉淀于此（禁止拆成碎片 md）
 
 src/                              # React 19 + TypeScript 前端
+├── app/                          # 应用壳层（路由、QueryClient、三段式布局、关窗 flush 守卫）
 ├── bindings.ts                   # [自动生成] tauri-specta 导出文件，严禁手动修改
 ├── components/
 │   ├── ui/                       # shadcn/ui 基础组件
 │   ├── editor/                   # [核心] Tiptap v3 纯 MD 编辑器与相对路径图片 NodeView
 │   └── command-palette/          # Cmd/Ctrl + K 全局搜索与命令面板
 ├── features/                     # 按业务域划分（projects / pitfalls / skills / settings）
-└── stores/                       # Zustand（仅存放纯 UI 状态，禁止缓存服务端业务数据）
+├── lib/                          # 通用前端基础设施（ipc 封装、queryKeys、cn 工具）
+└── stores/                       # Zustand（仅存放纯 UI 状态与未落盘脏状态表）
 
 src-tauri/                        # Rust 本地后端与 Tauri 安全配置
 ├── tauri.conf.json               # [核心] CSP 与 assetProtocol 安全边界配置
@@ -111,6 +114,8 @@ src-tauri/                        # Rust 本地后端与 Tauri 安全配置
    随项目推进按需拆解模块树（`mod` / `pub`）、所有权与移动（Move vs Clone）、模式匹配（`match` / `if let`）、宏（`foo!()` 与 `#[attr]`）、RAII 资源自动释放（如 SQLite `Transaction` 离开作用域未 `commit` 自动回滚）及并发安全（`Send` / `Sync` / 连接池），讲清**“为什么 Rust 编译器强制这样写、帮我们消除了哪类运行时 Bug”**。
 4. **代码内适度教学注释**：
    在首次出现的地道 Rust 惯用法（Idioms）或所有权/事务边界处，保留简明扼要的中文意图注释（不写冗余废话），确保日后回看源码依然一目了然。
+5. **伴学内容同步沉淀到 `docs/LEARNING.md`**：
+   每次交付回复中的「🦀 Rust 实战伴学导读」须在交付时同步整理进 `docs/LEARNING.md`（按机制主题归档、标题注明来源步骤、链接真实代码行号），确保日后回看不必翻聊天记录；该文件单一积累，严禁为此在 `docs/` 下新建碎片 md。
 
 ---
 
@@ -139,7 +144,7 @@ src-tauri/                        # Rust 本地后端与 Tauri 安全配置
 
 ### 4.3 Rust、TypeScript 与三层防丢自动保存纪律
 - **Rust 错误处理**：生产路径**禁止**使用 `.unwrap()`、`.expect()` 或 `panic!()`；统一返回领域 `Result<T, AppError>`，`AppError` 需标注 `#[derive(Serialize, specta::Type)]` 并采用带 `code` 判别标签的结构化枚举供前端穷举处理。
-- **`tauri-specta` 类型安全**：精确锁定 `specta`、`tauri-specta`、`specta-typescript` 配套版本，配置 `BigIntExportBehavior::Number`，并提供 `#[test] fn export_bindings()` 单元测试以便通过 `cargo test` 无头生成与校验 `src/bindings.ts`；TypeScript 严禁使用 `any` 或 `@ts-ignore`，禁止前端重复手写后端 DTO 接口。
+- **`tauri-specta` 类型安全**：精确锁定 `specta`、`tauri-specta`、`specta-typescript` 配套版本，配置大整数导出为 number（锁定版本中的 API 为 `Builder::dangerously_cast_bigints_to_number`，即旧文档所称的 `BigIntExportBehavior::Number`；超过 2^53 的整数会丢精度，传输类型应避免 `i64` / `u64`），并提供 `#[test] fn export_bindings()` 单元测试以便通过 `cargo test` 无头生成与校验 `src/bindings.ts`；TypeScript 严禁使用 `any` 或 `@ts-ignore`，禁止前端重复手写后端 DTO 接口。
 - **数据流职责**：前端异步数据统一走 `@tanstack/react-query`（配合清晰稳定的 `queryKey` 工厂与精确失效），Zustand 仅存纯 UI 状态（侧边栏折叠、当前抽屉 ID、筛选条件、未落盘脏状态注册表）。
 - **三层防丢自动保存**：编辑区统一使用防抖（500ms）自动保存，并同时覆盖三类边界强制 flush 未保存脏数据：
   1. 切换当前编辑实体 `entityId` 时；

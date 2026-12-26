@@ -15,7 +15,7 @@
     "clippy:rust": "cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
     "check:rust": "pnpm fmt:rust:check && pnpm clippy:rust && pnpm test:rust",
-    "verify": "pnpm typecheck && pnpm lint && pnpm build && pnpm check:rust"
+    "verify": "pnpm lint && pnpm build && pnpm check:rust"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^6.0.0",

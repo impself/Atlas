@@ -1,0 +1,444 @@
+//! 版本化 SQL 迁移的单一入口。
+//!
+//! 约定：表结构只能通过**新增**下一个版本号的脚本演进，已合入的脚本严禁回头修改。
+//! 新脚本在 [`all`] 的列表末尾登记即可，列表顺序即版本号顺序。
+//! `rusqlite_migration` 把当前版本记在 SQLite 的 `user_version` 里，并保证每个迁移在事务中执行。
+
+use rusqlite_migration::{M, Migrations};
+
+/// 全部迁移，按版本号升序排列。
+pub fn all() -> Migrations<'static> {
+    // include_str! 在编译期把 SQL 文件原样嵌入二进制：发布后不依赖磁盘上的脚本文件
+    Migrations::new(vec![
+        M::up(include_str!("migrations/001_core_tables.sql")),
+        M::up(include_str!("migrations/002_assets_and_fts.sql")),
+    ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::all;
+    use rusqlite::{Connection, ErrorCode};
+    use rusqlite_migration::SchemaVersion;
+
+    /// 当前最新迁移的版本号，每新增一个迁移脚本就 +1。
+    const LATEST: usize = 2;
+
+    /// 每个测试独享一个内存库。
+    /// rusqlite 内置的 SQLite 在编译期已默认开启外键（`SQLITE_DEFAULT_FOREIGN_KEYS=1`），
+    /// 这里仍像连接池的 `with_init` 一样显式打开：不依赖编译期默认，两处行为一致。
+    fn migrated_db() -> Connection {
+        let mut conn = Connection::open_in_memory().expect("open in-memory sqlite");
+        conn.pragma_update(None, "foreign_keys", "ON")
+            .expect("enable foreign keys");
+        all().to_latest(&mut conn).expect("apply migrations");
+        conn
+    }
+
+    /// 执行只返回单列文本的查询，收集为 Vec，便于与期望值整体比对。
+    fn scalar_list(conn: &Connection, sql: &str) -> Vec<String> {
+        let mut stmt = conn.prepare(sql).expect("prepare");
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .expect("query");
+        rows.map(|row| row.expect("read row")).collect()
+    }
+
+    fn exec(conn: &Connection, sql: &str) -> rusqlite::Result<usize> {
+        conn.execute(sql, [])
+    }
+
+    fn link_count(conn: &Connection) -> i64 {
+        conn.query_row("SELECT count(*) FROM project_skills", [], |row| row.get(0))
+            .expect("count links")
+    }
+
+    /// 唯一键、外键、CHECK、非空这类约束错误，在 rusqlite 里都表现为 `SqliteFailure` + `ConstraintViolation`。
+    fn is_constraint_violation(err: &rusqlite::Error) -> bool {
+        matches!(
+            err,
+            rusqlite::Error::SqliteFailure(e, _) if e.code == ErrorCode::ConstraintViolation
+        )
+    }
+
+    #[test]
+    fn fresh_database_reaches_the_latest_version_and_reapply_is_a_noop() {
+        let mut conn = migrated_db();
+        let latest = SchemaVersion::Inside(LATEST.try_into().expect("latest version is non-zero"));
+        assert_eq!(all().current_version(&conn).expect("version"), latest);
+        assert_eq!(all().pending_migrations(&conn).expect("pending"), 0);
+
+        all().to_latest(&mut conn).expect("reapply");
+        assert_eq!(all().current_version(&conn).expect("version"), latest);
+    }
+
+    #[test]
+    fn migration_001_creates_the_four_core_tables_and_their_indexes() {
+        // 只执行到版本 1，这样清单不受后续迁移影响
+        let mut conn = Connection::open_in_memory().expect("open in-memory sqlite");
+        all().to_version(&mut conn, 1).expect("apply migration 001");
+        let objects = scalar_list(
+            &conn,
+            "SELECT name FROM sqlite_master
+             WHERE type IN ('table', 'index') AND name NOT LIKE 'sqlite_%'
+             ORDER BY name",
+        );
+        assert_eq!(
+            objects,
+            [
+                "entity_links",
+                "idx_entity_links_target",
+                "idx_project_skills_skill",
+                "idx_projects_kind_updated",
+                "idx_projects_status_updated",
+                "project_skills",
+                "projects",
+                "skills",
+            ]
+        );
+    }
+
+    #[test]
+    fn projects_columns_match_the_contract() {
+        let conn = migrated_db();
+        assert_eq!(
+            scalar_list(&conn, "SELECT name FROM pragma_table_info('projects')"),
+            [
+                "id",
+                "name",
+                "summary",
+                "overview_md",
+                "status",
+                "kind",
+                "pinned",
+                "start_date",
+                "end_date",
+                "repo_url",
+                "local_repo_path",
+                "demo_url",
+                "created_at",
+                "updated_at",
+            ]
+        );
+    }
+
+    #[test]
+    fn project_skills_rows_follow_their_parents_on_delete() {
+        let conn = migrated_db();
+        exec(
+            &conn,
+            "INSERT INTO projects (id, name) VALUES ('p1', 'Atlas')",
+        )
+        .expect("project");
+        exec(
+            &conn,
+            "INSERT INTO skills (id, name) VALUES ('s1', 'Rust'), ('s2', 'Tauri')",
+        )
+        .expect("skills");
+        exec(
+            &conn,
+            "INSERT INTO project_skills (project_id, skill_id) VALUES ('p1', 's1'), ('p1', 's2')",
+        )
+        .expect("links");
+        assert_eq!(link_count(&conn), 2);
+
+        exec(&conn, "DELETE FROM skills WHERE id = 's1'").expect("delete skill");
+        assert_eq!(link_count(&conn), 1, "删除技能应级联删除其关联行");
+
+        exec(&conn, "DELETE FROM projects WHERE id = 'p1'").expect("delete project");
+        assert_eq!(link_count(&conn), 0, "删除项目应级联删除其全部关联行");
+    }
+
+    #[test]
+    fn foreign_keys_are_a_per_connection_switch() {
+        let conn = migrated_db();
+        exec(
+            &conn,
+            "INSERT INTO projects (id, name) VALUES ('p1', 'Atlas')",
+        )
+        .expect("project");
+
+        // 外键是按连接生效的开关：关掉后，指向不存在技能的脏数据会被静默写入
+        conn.pragma_update(None, "foreign_keys", "OFF")
+            .expect("disable foreign keys");
+        exec(
+            &conn,
+            "INSERT INTO project_skills (project_id, skill_id) VALUES ('p1', 'missing')",
+        )
+        .expect("foreign keys off: dangling link is accepted");
+
+        conn.pragma_update(None, "foreign_keys", "ON")
+            .expect("enable foreign keys");
+        let err = exec(
+            &conn,
+            "INSERT INTO project_skills (project_id, skill_id) VALUES ('p1', 's1')",
+        )
+        .expect_err("foreign keys on: dangling link must fail");
+        assert!(
+            matches!(&err, rusqlite::Error::SqliteFailure(_, Some(msg)) if msg.contains("FOREIGN KEY")),
+            "expected a foreign key violation, got: {err:?}"
+        );
+    }
+
+    #[test]
+    fn skills_reject_case_insensitive_duplicates_and_invalid_alias_json() {
+        let conn = migrated_db();
+        exec(
+            &conn,
+            r#"INSERT INTO skills (id, name, aliases_json) VALUES ('s1', 'PostgreSQL', '["pg"]')"#,
+        )
+        .expect("skill");
+
+        let dup = exec(
+            &conn,
+            "INSERT INTO skills (id, name) VALUES ('s2', 'postgresql')",
+        )
+        .expect_err("names are unique ignoring ASCII case");
+        assert!(is_constraint_violation(&dup), "got: {dup:?}");
+
+        let bad_json = exec(
+            &conn,
+            r#"INSERT INTO skills (id, name, aliases_json) VALUES ('s3', 'Go', 'not json')"#,
+        )
+        .expect_err("aliases_json must stay valid JSON");
+        assert!(is_constraint_violation(&bad_json), "got: {bad_json:?}");
+    }
+
+    #[test]
+    fn timestamps_default_to_utc_rfc3339() {
+        let conn = migrated_db();
+        exec(
+            &conn,
+            "INSERT INTO projects (id, name) VALUES ('p1', 'Atlas')",
+        )
+        .expect("project");
+        let created: String = conn
+            .query_row(
+                "SELECT created_at FROM projects WHERE id = 'p1'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("created_at");
+        assert!(created.ends_with('Z'), "must be UTC, got {created}");
+        chrono::DateTime::parse_from_rfc3339(&created).expect("created_at must be RFC3339");
+    }
+
+    fn count(conn: &Connection, table: &str) -> i64 {
+        conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+            row.get(0)
+        })
+        .expect("count rows")
+    }
+
+    /// 造一套彼此关联的资产：项目、技能、带技能关联的踩坑、一对「被替代 → 替代」的决策、一条收获。
+    fn seed_assets(conn: &Connection) {
+        exec(
+            conn,
+            "INSERT INTO projects (id, name) VALUES ('p1', 'Atlas')",
+        )
+        .expect("project");
+        exec(conn, "INSERT INTO skills (id, name) VALUES ('s1', 'Rust')").expect("skill");
+        exec(
+            conn,
+            "INSERT INTO pitfalls (id, project_id, title) VALUES ('f1', 'p1', '编译失败')",
+        )
+        .expect("pitfall");
+        exec(
+            conn,
+            "INSERT INTO pitfall_skills (pitfall_id, skill_id) VALUES ('f1', 's1')",
+        )
+        .expect("pitfall skill");
+        exec(
+            conn,
+            "INSERT INTO decisions (id, project_id, title, decided_on) VALUES
+                ('d1', 'p1', '采用 SQLite', '2026-12-26'),
+                ('d2', 'p1', '改用 SQLite + FTS5', '2026-12-27')",
+        )
+        .expect("decisions");
+        exec(
+            conn,
+            "UPDATE decisions SET status = 'superseded', superseded_by_id = 'd2' WHERE id = 'd1'",
+        )
+        .expect("supersede d1");
+        exec(
+            conn,
+            "INSERT INTO harvests (id, project_id, kind, title) VALUES ('h1', 'p1', 'star', '排查编译失败')",
+        )
+        .expect("harvest");
+    }
+
+    fn is_foreign_key_violation(err: &rusqlite::Error) -> bool {
+        matches!(&err, rusqlite::Error::SqliteFailure(_, Some(msg)) if msg.contains("FOREIGN KEY"))
+    }
+
+    #[test]
+    fn deleting_a_project_removes_all_of_its_assets() {
+        let conn = migrated_db();
+        seed_assets(&conn);
+        exec(&conn, "DELETE FROM projects WHERE id = 'p1'").expect("delete project");
+        for table in ["pitfalls", "pitfall_skills", "decisions", "harvests"] {
+            assert_eq!(count(&conn, table), 0, "{table} 应随项目级联删除");
+        }
+        assert_eq!(count(&conn, "skills"), 1, "技能词典独立于项目，不应被删除");
+    }
+
+    #[test]
+    fn pitfall_skill_links_follow_both_parents() {
+        let conn = migrated_db();
+        seed_assets(&conn);
+        exec(&conn, "DELETE FROM skills WHERE id = 's1'").expect("delete skill");
+        assert_eq!(
+            count(&conn, "pitfall_skills"),
+            0,
+            "删除技能应级联删除踩坑关联"
+        );
+
+        exec(
+            &conn,
+            "INSERT INTO skills (id, name) VALUES ('s2', 'Tauri')",
+        )
+        .expect("skill");
+        exec(
+            &conn,
+            "INSERT INTO pitfall_skills (pitfall_id, skill_id) VALUES ('f1', 's2')",
+        )
+        .expect("link");
+        exec(&conn, "DELETE FROM pitfalls WHERE id = 'f1'").expect("delete pitfall");
+        assert_eq!(
+            count(&conn, "pitfall_skills"),
+            0,
+            "删除踩坑应级联删除其技能关联"
+        );
+    }
+
+    #[test]
+    fn deleting_the_superseding_decision_only_clears_the_link() {
+        let conn = migrated_db();
+        seed_assets(&conn);
+        exec(&conn, "DELETE FROM decisions WHERE id = 'd2'").expect("delete superseding decision");
+        let successor: Option<String> = conn
+            .query_row(
+                "SELECT superseded_by_id FROM decisions WHERE id = 'd1'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("the superseded decision must survive");
+        assert_eq!(successor, None, "旧决策保留，仅链接被置空");
+    }
+
+    #[test]
+    fn only_pitfalls_may_exist_without_a_project() {
+        let conn = migrated_db();
+        exec(
+            &conn,
+            "INSERT INTO pitfalls (id, title) VALUES ('f0', '独立排错记录')",
+        )
+        .expect("a pitfall without a project is allowed");
+
+        for sql in [
+            "INSERT INTO pitfalls (id, project_id, title) VALUES ('f1', 'missing', 'x')",
+            "INSERT INTO decisions (id, project_id, title, decided_on) VALUES ('d1', 'missing', 'x', '2026-12-26')",
+            "INSERT INTO harvests (id, project_id, title) VALUES ('h1', 'missing', 'x')",
+        ] {
+            let err = exec(&conn, sql).expect_err("dangling project references must fail");
+            assert!(is_foreign_key_violation(&err), "got: {err:?}");
+        }
+    }
+
+    fn index_two_pitfall_docs(conn: &Connection) {
+        exec(
+            conn,
+            "INSERT INTO search_fts (entity_type, entity_id, project_id, title, body) VALUES
+                ('pitfall', 'f1', 'p1', 'Go 内存泄漏排查', 'runtime error: invalid memory address'),
+                ('pitfall', 'f2', NULL, 'Rust 死锁', 'mutex poisoned; 进度 100%')",
+        )
+        .expect("index docs");
+    }
+
+    #[test]
+    fn trigram_match_finds_cjk_and_ascii_substrings_case_insensitively() {
+        let conn = migrated_db();
+        index_two_pitfall_docs(&conn);
+        let hits = |sql: &str| scalar_list(&conn, sql);
+
+        // ≥ 3 个字符的词走 MATCH，可命中任意连续子串；ASCII 不区分大小写；含 % 也可作为短语查询
+        assert_eq!(
+            hits(r#"SELECT entity_id FROM search_fts WHERE search_fts MATCH '"内存泄"'"#),
+            ["f1"]
+        );
+        assert_eq!(
+            hits(r#"SELECT entity_id FROM search_fts WHERE search_fts MATCH '"memory addr"'"#),
+            ["f1"]
+        );
+        assert_eq!(
+            hits(r#"SELECT entity_id FROM search_fts WHERE search_fts MATCH '"RUST"'"#),
+            ["f2"]
+        );
+        assert_eq!(
+            hits(r#"SELECT entity_id FROM search_fts WHERE search_fts MATCH '"100%"'"#),
+            ["f2"]
+        );
+
+        // 不足 3 个字符时 MATCH 查不到任何行：这正是 SearchService 要对短词改走 LIKE 的原因
+        assert!(
+            hits(r#"SELECT entity_id FROM search_fts WHERE search_fts MATCH '"锁"'"#).is_empty()
+        );
+    }
+
+    #[test]
+    fn short_tokens_are_found_via_like_with_escaping() {
+        let conn = migrated_db();
+        index_two_pitfall_docs(&conn);
+        let hits = |sql: &str| scalar_list(&conn, sql);
+
+        // LIKE 默认不区分 ASCII 大小写，中英文短词都能做子串匹配
+        assert_eq!(
+            hits(r"SELECT entity_id FROM search_fts WHERE title LIKE '%Go%' ESCAPE '\'"),
+            ["f1"]
+        );
+        assert_eq!(
+            hits(r"SELECT entity_id FROM search_fts WHERE title LIKE '%死锁%' ESCAPE '\'"),
+            ["f2"]
+        );
+        // % 与 _ 是 LIKE 的通配符；要按字面匹配必须用 ESCAPE 转义
+        assert_eq!(
+            hits(r"SELECT entity_id FROM search_fts WHERE body LIKE '%100\%%' ESCAPE '\'"),
+            ["f2"]
+        );
+        // 不转义时 '100%' 里的 % 被当成"任意内容"，语义已经变了（此处恰好同样命中，属于巧合）
+        assert_eq!(
+            hits(r"SELECT entity_id FROM search_fts WHERE body LIKE '%100%'"),
+            ["f2"]
+        );
+    }
+
+    #[test]
+    fn migration_002_adds_the_asset_tables_and_the_fts_table() {
+        let conn = migrated_db();
+        let objects = scalar_list(
+            &conn,
+            "SELECT name FROM sqlite_master
+             WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'search_fts_%'
+             ORDER BY name",
+        );
+        assert_eq!(
+            objects,
+            [
+                "decisions",
+                "entity_links",
+                "harvests",
+                "pitfall_skills",
+                "pitfalls",
+                "project_skills",
+                "projects",
+                "search_fts",
+                "skills",
+            ]
+        );
+    }
+
+    #[test]
+    fn migration_list_is_well_formed() {
+        all().validate().expect("migrations must be valid");
+    }
+}

@@ -35,4 +35,12 @@ export default tseslint.config(
       ],
     },
   },
+  {
+    // shadcn/ui 生成文件会把组件与 cva 变体函数放在同一文件导出，这是其既定模式；
+    // 这些文件不手改，因此只对它们关闭 fast-refresh 的"仅导出组件"规则
+    files: ["src/components/ui/**/*.{ts,tsx}"],
+    rules: {
+      "react-refresh/only-export-components": "off",
+    },
+  },
 );
