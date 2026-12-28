@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { NodeViewContent, NodeViewWrapper, type NodeViewProps } from "@tiptap/react";
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, Eye, EyeOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { MermaidPreview } from "./mermaid-preview";
 
 const CODE_LANGUAGES = [
   { value: "", label: "纯文本" },
@@ -21,16 +22,18 @@ const CODE_LANGUAGES = [
   { value: "html", label: "HTML" },
   { value: "css", label: "CSS" },
   { value: "markdown", label: "Markdown" },
-  { value: "mermaid", label: "Mermaid（原文）" },
+  { value: "mermaid", label: "Mermaid" },
 ] as const;
 
 /**
- * 代码块 NodeView（B2.1）：支持语言选择与一键复制代码。
- * 保留 `mermaid` 原文围栏与语言标识，不引入第三方渲染依赖。
+ * 代码块 NodeView（B2.1 / A2.5）：支持语言选择、一键复制与 Mermaid 图表 SVG 实时预览。
+ * 数据库与导出始终保留原始 Markdown 代码围栏与源码。
  */
 export function CodeBlockView({ node, updateAttributes }: NodeViewProps) {
   const [copied, setCopied] = useState(false);
+  const [showMermaidPreview, setShowMermaidPreview] = useState(true);
   const language = typeof node.attrs.language === "string" ? node.attrs.language : "";
+  const isMermaid = language === "mermaid";
   const isCustomLang =
     language !== "" && !CODE_LANGUAGES.some((item) => item.value === language);
 
@@ -64,8 +67,17 @@ export function CodeBlockView({ node, updateAttributes }: NodeViewProps) {
           {isCustomLang && <option value={language}>{language}</option>}
         </select>
         <div className="flex items-center gap-2">
-          {language === "mermaid" && (
-            <span className="text-[10px] text-muted-foreground">保留图表源码</span>
+          {isMermaid && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="h-6 gap-1 px-2 text-[11px]"
+              onClick={() => setShowMermaidPreview((prev) => !prev)}
+            >
+              {showMermaidPreview ? <EyeOff className="size-3" /> : <Eye className="size-3" />}
+              {showMermaidPreview ? "隐藏预览" : "预览图表"}
+            </Button>
           )}
           <Button
             type="button"
@@ -84,6 +96,7 @@ export function CodeBlockView({ node, updateAttributes }: NodeViewProps) {
           <NodeViewContent />
         </code>
       </pre>
+      {isMermaid && showMermaidPreview && <MermaidPreview code={node.textContent} />}
     </NodeViewWrapper>
   );
 }
