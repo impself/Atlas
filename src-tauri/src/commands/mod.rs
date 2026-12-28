@@ -10,6 +10,7 @@ pub mod decision;
 pub mod export;
 pub mod harvest;
 pub mod interview;
+pub mod kb;
 pub mod pitfall;
 pub mod project;
 pub mod search;

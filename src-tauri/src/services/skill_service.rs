@@ -11,8 +11,9 @@ use crate::domain::{
     event::{DomainEvent, EventBus},
     now_utc_rfc3339,
     skill::{
-        CreateSkillInput, Skill, SkillCategory, SkillEvidence, SkillEvidencePitfall,
-        SkillEvidenceProject, SkillProficiency, SkillSummary, UpdateSkillInput,
+        CreateSkillInput, Skill, SkillCategory, SkillEvidence, SkillEvidenceNote,
+        SkillEvidencePitfall, SkillEvidenceProject, SkillProficiency, SkillSummary,
+        UpdateSkillInput,
     },
 };
 use crate::services::{
@@ -71,6 +72,7 @@ impl SkillService {
             )
             .map_err(|err| map_conflict(err, format!("技能已存在: {}", skill.name)))?;
             index_skill(&tx, &skill)?;
+            crate::services::kb_service::reindex_notes_for_skill(&tx, &skill.id)?;
             tx.commit()?;
             Ok::<(), AppError>(())
         })?;
@@ -183,10 +185,35 @@ impl SkillService {
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
 
+            let folder_paths = crate::services::kb_service::build_folder_path_map(conn)?;
+            let mut n_stmt = conn.prepare(
+                "SELECT n.id, n.title, n.folder_id
+                 FROM kb_note_skills ns
+                 JOIN kb_notes n ON n.id = ns.note_id
+                 WHERE ns.skill_id = ?1
+                 ORDER BY n.updated_at DESC",
+            )?;
+            let notes = n_stmt
+                .query_map(params![skill_id], |row| {
+                    let folder_id: Option<String> = row.get("folder_id")?;
+                    let folder_path = folder_id
+                        .as_deref()
+                        .and_then(|fid| folder_paths.get(fid))
+                        .cloned()
+                        .unwrap_or_else(|| "根目录".to_owned());
+                    Ok(SkillEvidenceNote {
+                        id: row.get("id")?,
+                        title: row.get("title")?,
+                        folder_path,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+
             Ok(SkillEvidence {
                 skill,
                 projects,
                 pitfalls,
+                notes,
             })
         })
     }
@@ -236,6 +263,7 @@ impl SkillService {
             )
             .map_err(|err| map_conflict(err, format!("技能名称已存在: {}", skill.name)))?;
             index_skill(&tx, &skill)?;
+            crate::services::kb_service::reindex_notes_for_skill(&tx, &skill.id)?;
             tx.commit()?;
             Ok::<Skill, AppError>(skill)
         })?;
@@ -258,7 +286,40 @@ impl SkillService {
                     OR (target_type = 'skill' AND target_id = ?1)",
                 params![id],
             )?;
+            let mut affected_notes = Vec::new();
+            {
+                let mut stmt =
+                    tx.prepare("SELECT note_id FROM kb_note_skills WHERE skill_id = ?1")?;
+                for row in stmt.query_map(params![id], |r| r.get::<_, String>(0))? {
+                    affected_notes.push(row?);
+                }
+            }
             tx.execute("DELETE FROM skills WHERE id = ?1", params![id])?;
+            for note_id in affected_notes {
+                let mut stmt = tx.prepare(
+                    "SELECT id, folder_id, title, content_md, is_favorite, last_accessed_at, created_at, updated_at
+                     FROM kb_notes WHERE id = ?1",
+                )?;
+                if let Some(note) = stmt
+                    .query_map(params![note_id], |r| {
+                        Ok(crate::domain::kb::KbNote {
+                            id: r.get(0)?,
+                            folder_id: r.get(1)?,
+                            folder_path: String::new(),
+                            title: r.get(2)?,
+                            content_md: r.get(3)?,
+                            is_favorite: r.get(4)?,
+                            last_accessed_at: r.get(5)?,
+                            skills: Vec::new(),
+                            created_at: r.get(6)?,
+                            updated_at: r.get(7)?,
+                        })
+                    })?
+                    .next()
+                {
+                    crate::services::kb_service::index_note_in_tx(&tx, &note?)?;
+                }
+            }
             tx.commit()?;
             Ok::<(), AppError>(())
         })?;
@@ -464,6 +525,16 @@ impl SkillService {
                 params![source_id],
             )?;
 
+            tx.execute(
+                "INSERT OR IGNORE INTO kb_note_skills (note_id, skill_id)
+                 SELECT note_id, ?2 FROM kb_note_skills WHERE skill_id = ?1",
+                params![source_id, target_id],
+            )?;
+            tx.execute(
+                "DELETE FROM kb_note_skills WHERE skill_id = ?1",
+                params![source_id],
+            )?;
+
             // 迁移通用 entity_links（防止重复主键报错）
             tx.execute(
                 "INSERT OR IGNORE INTO entity_links (source_type, source_id, target_type, target_id, relation_type, created_at)
@@ -485,6 +556,7 @@ impl SkillService {
             )?;
 
             index_skill(&tx, &target)?;
+            crate::services::kb_service::reindex_notes_for_skill(&tx, &target.id)?;
             SearchIndexer::delete(&tx, EntityType::Skill, source_id)?;
             tx.execute("DELETE FROM skills WHERE id = ?1", params![source_id])?;
             tx.commit()?;

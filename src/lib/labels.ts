@@ -69,6 +69,7 @@ export const ENTITY_TYPE_LABELS: Record<EntityType, string> = {
   harvest: "项目亮点",
   skill: "技术栈",
   interview_question: "面试题",
+  note: "知识笔记",
 };
 
 export const MASTERY_STATUS_LABELS: Record<MasteryStatus, string> = {

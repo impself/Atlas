@@ -406,6 +406,30 @@ export function SkillsPage() {
                     </ul>
                   )}
                 </section>
+
+                <section className="flex flex-col gap-2">
+                  <h3 className="text-xs font-semibold text-muted-foreground">
+                    关联知识笔记 ({evidence.data.notes.length})
+                  </h3>
+                  {evidence.data.notes.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">暂无关联知识笔记。</p>
+                  ) : (
+                    <ul className="divide-y rounded-lg border bg-card">
+                      {evidence.data.notes.map((n) => (
+                        <li key={n.id}>
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/kb?note=${n.id}`)}
+                            className="flex w-full items-center justify-between px-3 py-2 text-left text-xs hover:bg-muted/40"
+                          >
+                            <span className="truncate font-medium">{n.title}</span>
+                            <span className="shrink-0 text-muted-foreground">{n.folder_path}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
               </div>
 
               <div className="flex items-center justify-between border-t px-5 py-3">

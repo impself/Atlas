@@ -33,6 +33,12 @@ export const queryKeys = {
     list: (filter: unknown) => ["interviews", "list", filter] as const,
     detail: (id: string) => ["interviews", "detail", id] as const,
   },
+  kb: {
+    all: ["kb"] as const,
+    folders: () => ["kb", "folders"] as const,
+    notes: (filter: unknown) => ["kb", "notes", filter] as const,
+    detail: (id: string) => ["kb", "detail", id] as const,
+  },
   search: {
     query: (q: string) => ["search", q] as const,
   },

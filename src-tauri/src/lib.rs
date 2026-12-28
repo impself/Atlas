@@ -13,9 +13,9 @@ use crate::{
     services::{
         asset_service::AssetService, backup_service::BackupService,
         decision_service::DecisionService, harvest_service::HarvestService,
-        interview_service::InterviewService, pitfall_service::PitfallService,
-        project_service::ProjectService, search_service::SearchService,
-        skill_service::SkillService,
+        interview_service::InterviewService, kb_service::KbService,
+        pitfall_service::PitfallService, project_service::ProjectService,
+        search_service::SearchService, skill_service::SkillService,
     },
 };
 
@@ -27,6 +27,7 @@ pub struct AppState {
     pub decisions: Arc<DecisionService>,
     pub harvests: Arc<HarvestService>,
     pub interviews: Arc<InterviewService>,
+    pub kb: Arc<KbService>,
     pub search: SearchService,
     pub assets: AssetService,
     pub backups: BackupService,
@@ -44,7 +45,8 @@ impl AppState {
         let pitfalls = Arc::new(PitfallService::new(db.clone(), events.clone()));
         let decisions = Arc::new(DecisionService::new(db.clone(), events.clone()));
         let harvests = Arc::new(HarvestService::new(db.clone(), events.clone()));
-        let interviews = Arc::new(InterviewService::new(db.clone(), events));
+        let interviews = Arc::new(InterviewService::new(db.clone(), events.clone()));
+        let kb = Arc::new(KbService::new(db.clone(), events));
         let search = SearchService::new(db.clone());
         let assets = AssetService::new(db.clone());
         let backups = BackupService::new(db.clone());
@@ -64,6 +66,7 @@ impl AppState {
             decisions,
             harvests,
             interviews,
+            kb,
             search,
             assets,
             backups,
@@ -125,6 +128,21 @@ fn ipc_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::interview::list_interview_questions,
             commands::interview::update_interview_question,
             commands::interview::delete_interview_question,
+            // Knowledge Base
+            commands::kb::create_kb_folder,
+            commands::kb::list_kb_folders,
+            commands::kb::update_kb_folder,
+            commands::kb::delete_kb_folder,
+            commands::kb::create_kb_note,
+            commands::kb::get_kb_note,
+            commands::kb::mark_kb_note_accessed,
+            commands::kb::list_kb_notes,
+            commands::kb::update_kb_note,
+            commands::kb::delete_kb_note,
+            commands::kb::import_kb_markdown_file,
+            commands::kb::import_kb_markdown_dir,
+            commands::kb::export_kb_note_markdown,
+            commands::kb::export_kb_folder_markdown,
             // Search
             commands::search::search_global,
             commands::search::rebuild_search_index,

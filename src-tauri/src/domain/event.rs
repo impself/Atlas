@@ -25,6 +25,12 @@ pub enum DomainEvent {
     InterviewQuestionCreated { id: String },
     InterviewQuestionUpdated { id: String },
     InterviewQuestionDeleted { id: String },
+    KbFolderCreated { id: String },
+    KbFolderUpdated { id: String },
+    KbFolderDeleted { id: String },
+    KbNoteCreated { id: String },
+    KbNoteUpdated { id: String },
+    KbNoteDeleted { id: String },
 }
 
 type Subscriber = Arc<dyn Fn(&DomainEvent) + Send + Sync>;
@@ -95,6 +101,12 @@ mod tests {
                 | DomainEvent::InterviewQuestionCreated { id }
                 | DomainEvent::InterviewQuestionUpdated { id }
                 | DomainEvent::InterviewQuestionDeleted { id }
+                | DomainEvent::KbFolderCreated { id }
+                | DomainEvent::KbFolderUpdated { id }
+                | DomainEvent::KbFolderDeleted { id }
+                | DomainEvent::KbNoteCreated { id }
+                | DomainEvent::KbNoteUpdated { id }
+                | DomainEvent::KbNoteDeleted { id }
                 | DomainEvent::SkillMerged { to_id: id, .. }) = event;
                 sink.lock().unwrap().push(id.clone());
             }

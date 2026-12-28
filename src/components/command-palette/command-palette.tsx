@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Command } from "cmdk";
 import {
+  BookOpen,
   Bug,
   FolderKanban,
   GitBranch,
@@ -36,6 +37,8 @@ function EntityIcon({ type }: { type: EntityType }) {
       return <Sparkles className="size-3.5 shrink-0 text-muted-foreground" />;
     case "interview_question":
       return <HelpCircle className="size-3.5 shrink-0 text-muted-foreground" />;
+    case "note":
+      return <BookOpen className="size-3.5 shrink-0 text-muted-foreground" />;
     case "skill":
       return <Layers className="size-3.5 shrink-0 text-muted-foreground" />;
   }
@@ -138,6 +141,9 @@ export function CommandPalette() {
           navigate(`/projects/${hit.project_id}?tab=interview&drawer=${hit.entity_id}`);
         }
         break;
+      case "note":
+        navigate(`/kb?note=${hit.entity_id}`);
+        break;
       case "skill":
         navigate(`/skills?drawer=${hit.entity_id}`);
         break;
@@ -175,7 +181,7 @@ export function CommandPalette() {
               autoFocus
               value={query}
               onValueChange={setQuery}
-              placeholder="搜索项目、踩坑、决策、亮点、面试题（支持“锁”/“Go 内存”/别名）或执行命令…"
+              placeholder="搜索项目、踩坑、决策、亮点、面试题、笔记（支持短词/别名）或执行命令…"
               className="h-11 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
             />
           </div>

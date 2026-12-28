@@ -707,3 +707,11 @@ SQLite 的 `ORDER BY` 在 `LIMIT` 之前执行。准确标题和更新时间参�
 [`migrations::all`](../src-tauri/src/db/migrations.rs#L12) 用 `include_str!` 在编译时读入 SQL 文件。应用运行时不依赖源码目录。新 SQL 加到列表末尾，对应新的数据库版本；旧迁移文件原样保留。
 
 [版本 3 迁移](../src-tauri/src/db/migrations/003_project_profile.sql#L1) 用 `NOT NULL DEFAULT ''` 为已有项目提供空文本。测试先用版本 2 创建项目及技术绑定，再执行迁移，直接查库确认新增列和原始关系同时存在。
+
+### 6.12 ⭐ Partial Move 与闭包的独立类型 — 阶段 B
+
+对应代码：`src-tauri/src/services/kb_service.rs`、`src-tauri/src/db/migrations/008_kb_folders.sql`
+
+- **先读判别条件，再 move 字段**：在 `update_note` 中，如果先把 `input.title` / `input.folder_id` 移进局部变量，再写 `input.title.is_some()`，编译器会报 `E0382`（借用了已被部分移动的值）。提前计算 `let content_touched = ...` 既消除错误，也明确表达“仅改收藏不刷新 `updated_at`”的业务不变量。
+- **两个相同写法闭包类型不同**：在 `match folder_id` 的两条分支里分别写 `|r| r.get::<_, String>(0)` 会报 `E0308`——Rust 中每个闭包字面量都有唯一匿名类型。在各分支内直接 `.collect::<Result<Vec<String>, _>>()?` 把结果统一成 `Vec<String>` 即可。
+- **多语句 SQL 必须用 `execute_batch`**：`conn.execute(...)` 仅接受单条 SQL 语句，单测批量插入测试数据时用 `conn.execute_batch(...)` 避免 `MultipleStatement`。

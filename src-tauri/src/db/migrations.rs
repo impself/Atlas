@@ -17,6 +17,9 @@ pub fn all() -> Migrations<'static> {
         M::up(include_str!("migrations/005_pitfall_investigation.sql")),
         M::up(include_str!("migrations/006_harvest_evidence.sql")),
         M::up(include_str!("migrations/007_interview_questions.sql")),
+        M::up(include_str!("migrations/008_kb_folders.sql")),
+        M::up(include_str!("migrations/009_kb_notes.sql")),
+        M::up(include_str!("migrations/010_kb_note_skills.sql")),
     ])
 }
 
@@ -27,7 +30,7 @@ mod tests {
     use rusqlite_migration::SchemaVersion;
 
     /// 当前最新迁移的版本号，每新增一个迁移脚本就 +1。
-    const LATEST: usize = 7;
+    const LATEST: usize = 10;
 
     /// 每个测试独享一个内存库。
     /// rusqlite 内置的 SQLite 在编译期已默认开启外键（`SQLITE_DEFAULT_FOREIGN_KEYS=1`），
@@ -130,6 +133,44 @@ mod tests {
                 "architecture_md",
             ]
         );
+    }
+
+    #[test]
+    fn migrations_008_to_010_add_independent_kb_tables_with_constraints() {
+        let mut conn = Connection::open_in_memory().expect("open");
+        conn.pragma_update(None, "foreign_keys", "ON")
+            .expect("foreign keys");
+        all().to_version(&mut conn, 7).expect("apply v7");
+        exec(
+            &conn,
+            "INSERT INTO projects (id, name) VALUES ('p1', 'Atlas')",
+        )
+        .expect("project");
+        exec(&conn, "INSERT INTO skills (id, name) VALUES ('s1', 'Rust')").expect("skill");
+
+        all().to_latest(&mut conn).expect("upgrade to v10");
+        conn.execute_batch(
+            "INSERT INTO kb_folders (id, name) VALUES ('d1', '后端');
+             INSERT INTO kb_notes (id, folder_id, title) VALUES ('n1', 'd1', '事务');
+             INSERT INTO kb_notes (id, folder_id, title) VALUES ('n2', NULL, '事务');
+             INSERT INTO kb_note_skills (note_id, skill_id) VALUES ('n1', 's1');",
+        )
+        .expect("seed kb");
+
+        let dup = exec(
+            &conn,
+            "INSERT INTO kb_note_skills (note_id, skill_id) VALUES ('n1', 's1')",
+        )
+        .expect_err("duplicate skill link must fail");
+        assert!(is_constraint_violation(&dup));
+
+        let non_empty = exec(&conn, "DELETE FROM kb_folders WHERE id = 'd1'")
+            .expect_err("deleting non-empty folder must fail");
+        assert!(is_constraint_violation(&non_empty));
+
+        // 删除项目不得影响独立笔记
+        exec(&conn, "DELETE FROM projects WHERE id = 'p1'").expect("delete project");
+        assert_eq!(count(&conn, "kb_notes"), 2);
     }
 
     #[test]

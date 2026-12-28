@@ -264,6 +264,10 @@ fn collect_referenced_assets(conn: &Connection, paths: &mut HashSet<String>) -> 
             "interview_questions",
             "SELECT answer_md || '\n' || follow_up_md FROM interview_questions",
         ),
+        (
+            "kb_notes",
+            "SELECT content_md FROM kb_notes WHERE content_md LIKE '%assets/%'",
+        ),
     ];
     for (table, sql) in queries {
         // 迁移前快照可能还没有新增的表。

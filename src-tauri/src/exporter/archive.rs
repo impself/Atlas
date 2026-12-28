@@ -314,6 +314,9 @@ impl ExportService {
                 "decisions": query_table_json(conn, "decisions")?,
                 "harvests": query_table_json(conn, "harvests")?,
                 "interview_questions": query_table_json(conn, "interview_questions")?,
+                "kb_folders": query_table_json(conn, "kb_folders")?,
+                "kb_notes": query_table_json(conn, "kb_notes")?,
+                "kb_note_skills": query_table_json(conn, "kb_note_skills")?,
                 "entity_links": query_table_json(conn, "entity_links")?,
             });
             serde_json::to_string_pretty(&dump)
@@ -528,7 +531,8 @@ mod tests {
     use crate::services::{
         asset_service::AssetService, decision_service::DecisionService,
         harvest_service::HarvestService, interview_service::InterviewService,
-        pitfall_service::PitfallService, project_service::ProjectService,
+        kb_service::KbService, pitfall_service::PitfallService, project_service::ProjectService,
+        skill_service::SkillService,
     };
 
     const PNG_BYTES: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 7, 7, 7];
@@ -554,7 +558,9 @@ mod tests {
         let pitfalls = Arc::new(PitfallService::new(db.clone(), events.clone()));
         let decisions = Arc::new(DecisionService::new(db.clone(), events.clone()));
         let harvests = Arc::new(HarvestService::new(db.clone(), events.clone()));
-        let interviews = Arc::new(InterviewService::new(db.clone(), events));
+        let interviews = Arc::new(InterviewService::new(db.clone(), events.clone()));
+        let skills = SkillService::new(db.clone(), events.clone());
+        let kb = KbService::new(db.clone(), events);
         let assets = AssetService::new(db.clone());
         let exporter = ExportService::new(
             db.clone(),
@@ -604,6 +610,44 @@ mod tests {
                 ..Default::default()
             })
             .expect("question");
+        let note_img_rel = assets
+            .save_image(
+                &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 9, 9, 9],
+                None,
+            )
+            .expect("save note img");
+        let pg = skills
+            .create(crate::domain::skill::CreateSkillInput {
+                name: "PostgreSQL".into(),
+                aliases: vec!["pg".into()],
+                ..Default::default()
+            })
+            .expect("skill");
+        let kb_dir = kb
+            .create_folder(crate::domain::kb::CreateKbFolderInput {
+                parent_id: None,
+                name: "数据库专题".into(),
+            })
+            .expect("kb folder");
+        let kb_note = kb
+            .create_note(crate::domain::kb::CreateKbNoteInput {
+                folder_id: Some(kb_dir.id.clone()),
+                title: "归档笔记".into(),
+                content_md: format!("![note]({note_img_rel})"),
+                skill_ids: vec![pg.id.clone()],
+            })
+            .expect("kb note");
+        kb.update_note(
+            &kb_note.id,
+            crate::domain::kb::UpdateKbNoteInput {
+                is_favorite: Some(true),
+                ..Default::default()
+            },
+        )
+        .expect("favorite note");
+        // 仅被笔记引用的图片也不得被孤儿清理删除
+        let orphans = assets.scan_orphans().expect("orphans");
+        assert!(!orphans.iter().any(|o| o.rel_path == note_img_rel));
 
         let zip_path = root.join("backup.zip");
         exporter.export_full_zip(&zip_path).expect("export zip");
@@ -618,6 +662,8 @@ mod tests {
         let json_text = fs::read_to_string(&json_path).expect("read");
         assert!(json_text.contains("原始项目"));
         assert!(json_text.contains("归档恢复后掌握度还在吗？"));
+        assert!(json_text.contains("数据库专题"));
+        assert!(json_text.contains("归档笔记"));
 
         // 修改数据并删除本地图片，模拟误删后从 zip 完整恢复
         projects
@@ -643,7 +689,7 @@ mod tests {
                 .expect("migration snapshots")
                 .is_empty()
         );
-        assert_eq!(imported.restored_assets, 1);
+        assert_eq!(imported.restored_assets, 2);
         let names: Vec<String> = projects
             .list()
             .expect("list")
@@ -652,6 +698,12 @@ mod tests {
             .collect();
         assert_eq!(names, ["原始项目"]);
         assert!(root.join("data").join(&img_rel).is_file());
+        assert!(root.join("data").join(&note_img_rel).is_file());
+        let restored_note = kb.get_note(&kb_note.id).expect("restored note");
+        assert!(restored_note.is_favorite);
+        assert_eq!(restored_note.folder_path, "数据库专题");
+        assert_eq!(restored_note.skills.len(), 1);
+        assert_eq!(restored_note.skills[0].skill_id, pg.id);
         let restored_q = interviews.get(&question.id).expect("restored question");
         assert_eq!(
             restored_q.mastery_status,
@@ -677,6 +729,8 @@ mod tests {
 
         drop(exporter);
         drop(assets);
+        drop(kb);
+        drop(skills);
         drop(interviews);
         drop(harvests);
         drop(decisions);

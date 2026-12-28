@@ -15,6 +15,7 @@ use crate::services::{
     decision_service::index_decision,
     harvest_service::index_harvest,
     interview_service::index_all_interview_questions,
+    kb_service::index_all_notes,
     pitfall_service::index_pitfall,
     project_service::index_all_projects,
     search_indexer::EntityType,
@@ -182,6 +183,9 @@ impl SearchService {
             // 6. Interview questions（复用面试题服务索引规则）
             total += index_all_interview_questions(&tx)?;
 
+            // 7. Personal knowledge base notes（含技术栈名称与别名）
+            total += index_all_notes(&tx)?;
+
             tx.commit()?;
             Ok::<u32, crate::domain::error::AppError>(total)
         })?;
@@ -233,6 +237,7 @@ fn ranked_search_query(tokens: &[&str], query: &str, limit: u32) -> (String, Vec
                     WHEN 'harvest' THEN (SELECT updated_at FROM harvests WHERE id = s.entity_id)
                     WHEN 'skill' THEN (SELECT updated_at FROM skills WHERE id = s.entity_id)
                     WHEN 'interview_question' THEN (SELECT updated_at FROM interview_questions WHERE id = s.entity_id)
+                    WHEN 'note' THEN (SELECT updated_at FROM kb_notes WHERE id = s.entity_id)
                   END DESC,
                   s.title, s.entity_id
          LIMIT ?",
@@ -268,6 +273,7 @@ fn parse_entity_type(value: &str) -> Option<EntityType> {
         "harvest" => EntityType::Harvest,
         "skill" => EntityType::Skill,
         "interview_question" => EntityType::InterviewQuestion,
+        "note" => EntityType::Note,
         _ => return None,
     })
 }

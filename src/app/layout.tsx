@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from "react";
 import { matchPath, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
+  BookOpen,
   Bug,
   FolderKanban,
   Layers,
@@ -19,6 +20,7 @@ import { useCloseGuard } from "./close-guard";
 /** 一级导航。 */
 const NAV_ITEMS = [
   { to: "/projects", label: "项目档案", icon: FolderKanban },
+  { to: "/kb", label: "知识库", icon: BookOpen },
   { to: "/pitfalls", label: "全局踩坑库", icon: Bug },
   { to: "/skills", label: "技术栈词典", icon: Layers },
 ] as const;

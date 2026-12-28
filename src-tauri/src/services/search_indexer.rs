@@ -17,6 +17,7 @@ pub enum EntityType {
     Harvest,
     Skill,
     InterviewQuestion,
+    Note,
 }
 
 impl EntityType {
@@ -29,6 +30,7 @@ impl EntityType {
             Self::Harvest => "harvest",
             Self::Skill => "skill",
             Self::InterviewQuestion => "interview_question",
+            Self::Note => "note",
         }
     }
 }

@@ -45,6 +45,20 @@ export const commands = {
 	listInterviewQuestions: (filter: InterviewQuestionFilter, options?: InvokeOptions) => typedError<InterviewQuestion[], AppError>(__TAURI_INVOKE("list_interview_questions", { filter }, options)),
 	updateInterviewQuestion: (id: string, input: UpdateInterviewQuestionInput, options?: InvokeOptions) => typedError<InterviewQuestion, AppError>(__TAURI_INVOKE("update_interview_question", { id, input }, options)),
 	deleteInterviewQuestion: (id: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("delete_interview_question", { id }, options)),
+	createKbFolder: (input: CreateKbFolderInput, options?: InvokeOptions) => typedError<KbFolder, AppError>(__TAURI_INVOKE("create_kb_folder", { input }, options)),
+	listKbFolders: (options?: InvokeOptions) => typedError<KbFolder[], AppError>(__TAURI_INVOKE("list_kb_folders", undefined, options)),
+	updateKbFolder: (id: string, input: UpdateKbFolderInput, options?: InvokeOptions) => typedError<KbFolder, AppError>(__TAURI_INVOKE("update_kb_folder", { id, input }, options)),
+	deleteKbFolder: (id: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("delete_kb_folder", { id }, options)),
+	createKbNote: (input: CreateKbNoteInput, options?: InvokeOptions) => typedError<KbNote, AppError>(__TAURI_INVOKE("create_kb_note", { input }, options)),
+	getKbNote: (id: string, options?: InvokeOptions) => typedError<KbNote, AppError>(__TAURI_INVOKE("get_kb_note", { id }, options)),
+	markKbNoteAccessed: (id: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("mark_kb_note_accessed", { id }, options)),
+	listKbNotes: (filter: KbNoteFilter, options?: InvokeOptions) => typedError<KbNote[], AppError>(__TAURI_INVOKE("list_kb_notes", { filter }, options)),
+	updateKbNote: (id: string, input: UpdateKbNoteInput, options?: InvokeOptions) => typedError<KbNote, AppError>(__TAURI_INVOKE("update_kb_note", { id, input }, options)),
+	deleteKbNote: (id: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("delete_kb_note", { id }, options)),
+	importKbMarkdownFile: (filePath: string, targetFolderId: string | null, options?: InvokeOptions) => typedError<KbImportResult, AppError>(__TAURI_INVOKE("import_kb_markdown_file", { filePath, targetFolderId }, options)),
+	importKbMarkdownDir: (dirPath: string, targetFolderId: string | null, options?: InvokeOptions) => typedError<KbImportResult, AppError>(__TAURI_INVOKE("import_kb_markdown_dir", { dirPath, targetFolderId }, options)),
+	exportKbNoteMarkdown: (noteId: string, destPath: string, includeAssets: boolean, options?: InvokeOptions) => typedError<KbExportResult, AppError>(__TAURI_INVOKE("export_kb_note_markdown", { noteId, destPath, includeAssets }, options)),
+	exportKbFolderMarkdown: (folderId: string | null, destDir: string, options?: InvokeOptions) => typedError<KbExportResult, AppError>(__TAURI_INVOKE("export_kb_folder_markdown", { folderId, destDir }, options)),
 	searchGlobal: (query: string, limit: number | null, options?: InvokeOptions) => typedError<SearchHit[], AppError>(__TAURI_INVOKE("search_global", { query, limit }, options)),
 	rebuildSearchIndex: (options?: InvokeOptions) => typedError<RebuildIndexResult, AppError>(__TAURI_INVOKE("rebuild_search_index", undefined, options)),
 	saveImageAsset: (bytes: number[], extHint: string | null, options?: InvokeOptions) => typedError<string, AppError>(__TAURI_INVOKE("save_image_asset", { bytes, extHint }, options)),
@@ -164,6 +178,18 @@ export type CreateInterviewQuestionInput = {
 	mastery_status?: MasteryStatus | null,
 };
 
+export type CreateKbFolderInput = {
+	parent_id?: string | null,
+	name: string,
+};
+
+export type CreateKbNoteInput = {
+	folder_id?: string | null,
+	title: string,
+	content_md?: string,
+	skill_ids?: string[],
+};
+
 /**  极速创建踩坑记录输入（仅标题必填）。 */
 export type CreatePitfallInput = {
 	project_id?: string | null,
@@ -222,7 +248,7 @@ export type Decision = {
 export type DecisionStatus = "proposed" | "accepted" | "superseded";
 
 /**  可被检索的实体类型，取值与 `search_fts.entity_type` 一一对应。 */
-export type EntityType = "project" | "pitfall" | "decision" | "harvest" | "skill" | "interview_question";
+export type EntityType = "project" | "pitfall" | "decision" | "harvest" | "skill" | "interview_question" | "note";
 
 /**  导出模式。 */
 export type ExportMode = "archive" | "resume_star" | "interview";
@@ -289,6 +315,59 @@ export type InterviewQuestionFilter = {
 	category?: string | null,
 	mastery_status?: MasteryStatus | null,
 };
+
+/**  Markdown 单篇或目录导出结果。 */
+export type KbExportResult = {
+	output_path: string,
+	exported_count: number,
+	copied_assets: number,
+};
+
+/**  知识库目录。 */
+export type KbFolder = {
+	id: string,
+	parent_id?: string | null,
+	name: string,
+	sort_order: number,
+	created_at: string,
+	updated_at: string,
+};
+
+/**  Markdown 文件或目录导入结果清单。 */
+export type KbImportResult = {
+	imported_count: number,
+	created_note_ids: string[],
+	renamed_files: string[],
+	skipped_files: string[],
+	missing_images: string[],
+};
+
+/**  笔记完整模型（含目录路径与技术标签）。 */
+export type KbNote = {
+	id: string,
+	folder_id?: string | null,
+	folder_path: string,
+	title: string,
+	content_md: string,
+	is_favorite: boolean,
+	last_accessed_at?: string | null,
+	skills: PitfallSkillRef[],
+	created_at: string,
+	updated_at: string,
+};
+
+/**  笔记列表筛选条件。 */
+export type KbNoteFilter = {
+	folder_id?: string | null,
+	root_only?: boolean,
+	skill_id?: string | null,
+	favorite_only?: boolean,
+	query?: string | null,
+	sort?: KbNoteSort | null,
+};
+
+/**  笔记列表排序方式。 */
+export type KbNoteSort = "updated_desc" | "accessed_desc";
 
 /**  掌握情况。 */
 export type MasteryStatus = "todo" | "review" | "mastered";
@@ -456,6 +535,14 @@ export type SkillEvidence = {
 	skill: Skill,
 	projects: SkillEvidenceProject[],
 	pitfalls: SkillEvidencePitfall[],
+	notes: SkillEvidenceNote[],
+};
+
+/**  实战证据：引用该技能的笔记。 */
+export type SkillEvidenceNote = {
+	id: string,
+	title: string,
+	folder_path: string,
 };
 
 /**  实战证据：引用该技能的踩坑记录。 */
@@ -519,6 +606,22 @@ export type UpdateInterviewQuestionInput = {
 	answer_md?: string | null,
 	follow_up_md?: string | null,
 	mastery_status?: MasteryStatus | null,
+};
+
+/**  更新目录输入（`parent_id: Some("")` 表示移动到根目录）。 */
+export type UpdateKbFolderInput = {
+	name?: string | null,
+	parent_id?: string | null,
+	sort_order?: number | null,
+};
+
+/**  更新笔记输入（`folder_id: Some("")` 表示移动到根目录）。 */
+export type UpdateKbNoteInput = {
+	folder_id?: string | null,
+	title?: string | null,
+	content_md?: string | null,
+	is_favorite?: boolean | null,
+	skill_ids?: string[] | null,
 };
 
 /**  更新踩坑输入；`project_id` / `reference_url` 传空串 `""` 清空为 `NULL`。 */

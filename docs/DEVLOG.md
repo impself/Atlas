@@ -289,3 +289,11 @@
 - **后端与导出**：扩展 `ProjectService` / `PitfallService` / `DecisionService` / `HarvestService`，新增 `InterviewService` 与 `commands/interview.rs`；踩坑/决策提炼在同一事务内写入 `entity_links(relation_type = 'derived_from')`，`star_result_md` 留空由用户依据证据填写，删除来源后自动隐藏失效入口；`SearchService` 与 `SearchIndexer` 接入 `interview_question`；`asset_service` 兼容扫描 v1–v7 各版本新增 Markdown 列；`exporter/markdown.rs` 增加 `ExportMode::Interview`（严格按 PRD A6 顺序过滤重点条目与当前项目题目），`archive.rs` JSON/ZIP 完整覆盖面试题与来源关系。
 - **前端**：概览新增职责/30 秒/3 分钟/简历描述编辑与独立复制；`decisions` 页签更名为「技术方案与架构」并在上方挂载 `architecture_md`；踩坑详情重排五段正文并支持面试重点切换与筛选；`harvests` 更名为「项目亮点」支持证据、单条简历描述复制、重点标记与来源回跳；新增第五个页签「面试准备」（聚合材料 + 题库筛选 CRUD + 固定顺序本轮复习）；全局搜索支持面试题直达；导出弹窗新增「面试材料」。
 - **验证**：`pnpm verify` 全绿（`eslint` 0 错误 0 警告、`tsc --noEmit`、`vite build`、`cargo fmt --check`、`clippy -D warnings`、`cargo test` 65 passed / 1 ignored）；`A2.5` Mermaid 预览因需新增第三方依赖 `mermaid` 按规范留待人工确认后单独安装。
+
+## 2026-12-28 — 阶段 B 完成（B1–B4：独立个人知识库）
+
+- **迁移（`008`–`010`）**：新增 `kb_folders`（`ON DELETE RESTRICT` 防删非空目录）、`kb_notes`（根目录 `folder_id` 可空，独立 `last_accessed_at` 与 `updated_at`）、`kb_note_skills`（联合主键防重复绑定）；升级测试验证 v7→v10 数据保留、重复关联拦截、非空目录拒删及删除项目不影响独立笔记。
+- **后端**：新增 `domain/kb.rs`、`services/kb_service.rs` 与 14 个 `commands/kb.rs` 命令；支持防环目录移动、笔记 CRUD、访问/收藏不改编辑时间、技术名称与别名写入 `search_fts`（验证 `pg 连接池` 组合搜）、单篇与目录 `.md` 导入（相对图片 SHA-256 去重、缺图保留原引用、重名自动改名 `标题 (2)`、源文件不变）及单篇/目录导出（含图片相对路径、目标重名拒覆盖）；`SkillService` 反查/更新/合并/删除联动笔记；`AssetService` 扫描保护笔记图片；`archive.rs` JSON/ZIP 全量覆盖知识库并在恢复测试验证收藏、目录、技术关联与图片保护。
+- **编辑器增强（B2）**：新增 `code-block-view.tsx`（代码块语言选择与一键复制，保留 `mermaid` 原文标识）；`relative-image.tsx` 支持点击弹窗放大预览；`markdown-editor.tsx` 增加可选长文目录（H1–H3，跳过代码围栏）与可视化/源码编辑切换。
+- **前端工作台**：新增 `src/features/kb/{api.ts, templates.ts, kb-folder-tree.tsx, knowledge-base-page.tsx}`（三栏布局、HTML5 拖放移动文件夹与笔记、4 套 PRD 模板、搜索与技术筛选、收藏/最近访问/最近编辑、原生文件/目录导入反馈清单与导出反馈）；侧栏新增一级导航「知识库 `/kb`」，`CommandPalette` 支持 `note` 跳转，`skills-page.tsx` 支持笔记反查跳转。
+- **验证**：`pnpm check:rust` 全绿（`cargo fmt --check`、`clippy -D warnings`、`cargo test` 67 passed / 1 ignored）；`pnpm typecheck`、`pnpm lint`（0 错误 0 警告）、`pnpm build` 通过（`dist/assets/index-CBfgsEHi.js 1,439.81 kB`）。

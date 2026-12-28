@@ -117,12 +117,21 @@ pub struct SkillEvidencePitfall {
     pub severity: String,
 }
 
+/// 实战证据：引用该技能的笔记。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct SkillEvidenceNote {
+    pub id: String,
+    pub title: String,
+    pub folder_path: String,
+}
+
 /// 某技能的完整实战证据反查结果。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 pub struct SkillEvidence {
     pub skill: Skill,
     pub projects: Vec<SkillEvidenceProject>,
     pub pitfalls: Vec<SkillEvidencePitfall>,
+    pub notes: Vec<SkillEvidenceNote>,
 }
 
 /// 新建技能输入。
