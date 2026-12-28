@@ -39,6 +39,14 @@ impl ProjectService {
         Self { db, events }
     }
 
+    pub(crate) fn db(&self) -> &DbHandle {
+        &self.db
+    }
+
+    pub(crate) fn publish_created(&self, id: String) {
+        self.events.publish(&DomainEvent::ProjectCreated { id });
+    }
+
     /// 新建项目。名称前后空白会被去掉，空名称视为校验失败。
     pub fn create(&self, input: CreateProjectInput) -> AppResult<Project> {
         let name = input.name.trim();
@@ -115,7 +123,7 @@ impl ProjectService {
     pub fn list(&self) -> AppResult<Vec<Project>> {
         self.db.with_conn(|conn| {
             let mut stmt = conn.prepare(&format!(
-                "SELECT {COLUMNS} FROM projects ORDER BY pinned DESC, updated_at DESC"
+                "SELECT {COLUMNS} FROM projects ORDER BY pinned DESC, updated_at DESC, id ASC"
             ))?;
             let rows = stmt.query_map([], row_to_project)?;
             Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -196,11 +204,21 @@ impl ProjectService {
                 project.pinned = pinned;
             }
             if input.start_date.is_some() {
-                project.start_date = clean_nullable(input.start_date);
+                project.start_date = match clean_nullable(input.start_date) {
+                    Some(raw) => Some(crate::domain::validate_iso_date(&raw, "开始日期")?),
+                    None => None,
+                };
             }
             if input.end_date.is_some() {
-                project.end_date = clean_nullable(input.end_date);
+                project.end_date = match clean_nullable(input.end_date) {
+                    Some(raw) => Some(crate::domain::validate_iso_date(&raw, "结束日期")?),
+                    None => None,
+                };
             }
+            crate::domain::validate_date_range(
+                project.start_date.as_deref(),
+                project.end_date.as_deref(),
+            )?;
             if input.repo_url.is_some() {
                 project.repo_url = clean_nullable(input.repo_url);
             }
@@ -261,11 +279,7 @@ impl ProjectService {
             // 先确认项目存在
             let _ = fetch_project(&tx, id)?;
 
-            tx.execute(
-                "DELETE FROM search_fts
-                 WHERE project_id = ?1 OR (entity_type = 'project' AND entity_id = ?1)",
-                params![id],
-            )?;
+            SearchIndexer::delete_for_project(&tx, id)?;
             tx.execute(
                 "DELETE FROM entity_links WHERE
                     (source_type = 'project' AND source_id = ?1)
@@ -291,17 +305,7 @@ impl ProjectService {
     }
 }
 
-pub(crate) fn index_all_projects(tx: &rusqlite::Transaction<'_>) -> AppResult<u32> {
-    let mut stmt = tx.prepare(&format!("SELECT {COLUMNS} FROM projects"))?;
-    let mut total = 0;
-    for project in stmt.query_map([], row_to_project)? {
-        index_project(tx, &project?)?;
-        total += 1;
-    }
-    Ok(total)
-}
-
-fn index_project(tx: &rusqlite::Transaction<'_>, project: &Project) -> AppResult<()> {
+pub(crate) fn index_project(tx: &rusqlite::Transaction<'_>, project: &Project) -> AppResult<()> {
     let body = [
         project.summary.as_str(),
         project.overview_md.as_str(),
@@ -322,6 +326,7 @@ fn index_project(tx: &rusqlite::Transaction<'_>, project: &Project) -> AppResult
             entity_id: &project.id,
             project_id: Some(&project.id),
             title: &project.name,
+            updated_at: &project.updated_at,
             body: &body,
         },
     )
@@ -368,8 +373,8 @@ fn query_filtered_projects(conn: &Connection, filter: &ProjectFilter) -> AppResu
         format!("WHERE {}", clauses.join(" AND "))
     };
     let order_sql = match filter.sort.unwrap_or(ProjectSort::UpdatedDesc) {
-        ProjectSort::UpdatedDesc => "ORDER BY p.pinned DESC, p.updated_at DESC",
-        ProjectSort::CreatedDesc => "ORDER BY p.pinned DESC, p.created_at DESC",
+        ProjectSort::UpdatedDesc => "ORDER BY p.pinned DESC, p.updated_at DESC, p.id ASC",
+        ProjectSort::CreatedDesc => "ORDER BY p.pinned DESC, p.created_at DESC, p.id ASC",
     };
     let sql = format!("SELECT {COLUMNS} FROM projects p {where_sql} {order_sql}");
     let mut stmt = conn.prepare(&sql)?;
@@ -754,8 +759,8 @@ mod tests {
                     [&p.id],
                 )?;
                 conn.execute(
-                    "INSERT INTO search_fts (entity_type, entity_id, project_id, title, body)
-                     VALUES ('pitfall', 'f1', ?1, '测试踩坑', '独一无二残留词')",
+                    "INSERT INTO search_docs (entity_type, entity_id, project_id, title, updated_at, body)
+                     VALUES ('pitfall', 'f1', ?1, '测试踩坑', '2026-12-26T00:00:00.000Z', '独一无二残留词')",
                     [&p.id],
                 )?;
                 conn.execute(
@@ -775,7 +780,7 @@ mod tests {
             let (fts_left, links_left): (i64, i64) = db
                 .with_conn(|conn| {
                     Ok::<_, AppError>((
-                        conn.query_row("SELECT count(*) FROM search_fts", [], |r| r.get(0))?,
+                        conn.query_row("SELECT count(*) FROM search_docs", [], |r| r.get(0))?,
                         conn.query_row("SELECT count(*) FROM entity_links", [], |r| r.get(0))?,
                     ))
                 })

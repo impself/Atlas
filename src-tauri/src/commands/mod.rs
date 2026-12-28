@@ -18,3 +18,16 @@ pub mod project;
 pub mod prompt;
 pub mod search;
 pub mod skill;
+
+use crate::domain::error::{AppError, AppResult};
+
+/// 将同步数据库/磁盘操作移出界面主线程，在 Tauri 阻塞线程池上执行。
+pub(crate) async fn run_blocking<T, F>(task: F) -> AppResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> AppResult<T> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(task)
+        .await
+        .map_err(|err| AppError::Internal(format!("后台任务执行中断: {err}")))?
+}

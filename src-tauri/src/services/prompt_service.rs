@@ -260,6 +260,51 @@ impl PromptService {
             if filter.recent_used_only {
                 clauses.push("last_used_at IS NOT NULL".to_owned());
             }
+            if let Some(want_tag) = filter
+                .tag
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                clauses.push(
+                    "EXISTS (SELECT 1 FROM json_each(tags_json) WHERE lower(value) = ?)".to_owned(),
+                );
+                values.push(Value::Text(want_tag.to_lowercase()));
+            }
+            if let Some(raw_q) = filter.query.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                for token in raw_q.split_whitespace() {
+                    let lower_tok = token.to_lowercase();
+                    let pattern = format!("%{}%", escape_like_prompt(token));
+                    let mut cat_matches: Vec<String> = paths
+                        .iter()
+                        .filter(|(_, p)| p.to_lowercase().contains(&lower_tok))
+                        .map(|(cid, _)| cid.clone())
+                        .collect();
+                    cat_matches.sort();
+                    if cat_matches.is_empty() {
+                        clauses.push(
+                            "(title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\' OR tags_json LIKE ? ESCAPE '\\')"
+                                .to_owned(),
+                        );
+                        values.push(Value::Text(pattern.clone()));
+                        values.push(Value::Text(pattern.clone()));
+                        values.push(Value::Text(pattern));
+                    } else {
+                        let ph = std::iter::repeat_n("?", cat_matches.len())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        clauses.push(format!(
+                            "(title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\' OR tags_json LIKE ? ESCAPE '\\' OR category_id IN ({ph}))"
+                        ));
+                        values.push(Value::Text(pattern.clone()));
+                        values.push(Value::Text(pattern.clone()));
+                        values.push(Value::Text(pattern));
+                        for cid in cat_matches {
+                            values.push(Value::Text(cid));
+                        }
+                    }
+                }
+            }
 
             let where_sql = if clauses.is_empty() {
                 String::new()
@@ -269,9 +314,11 @@ impl PromptService {
             let order_sql = match filter.sort.unwrap_or(PromptSort::UpdatedDesc) {
                 PromptSort::UpdatedDesc => "ORDER BY is_pinned DESC, updated_at DESC, id ASC",
                 PromptSort::LastUsedDesc => {
-                    "ORDER BY is_pinned DESC, (last_used_at IS NULL) ASC, last_used_at DESC, updated_at DESC"
+                    "ORDER BY is_pinned DESC, (last_used_at IS NULL) ASC, last_used_at DESC, updated_at DESC, id ASC"
                 }
-                PromptSort::UsageDesc => "ORDER BY is_pinned DESC, usage_count DESC, updated_at DESC",
+                PromptSort::UsageDesc => {
+                    "ORDER BY is_pinned DESC, usage_count DESC, updated_at DESC, id ASC"
+                }
             };
             let sql = format!("SELECT {PROMPT_COLUMNS} FROM prompts {where_sql} {order_sql}");
             let mut stmt = conn.prepare(&sql)?;
@@ -279,47 +326,14 @@ impl PromptService {
                 .query_map(params_from_iter(values), row_to_prompt)?
                 .collect::<Result<Vec<_>, _>>()?;
 
-            let tag_filter = filter
-                .tag
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_lowercase);
-            let query_tokens: Vec<String> = filter
-                .query
-                .as_deref()
-                .unwrap_or("")
-                .split_whitespace()
-                .map(str::to_lowercase)
-                .collect();
-
-            items.retain_mut(|item| {
+            for item in &mut items {
                 item.category_path = item
                     .category_id
                     .as_deref()
                     .and_then(|cid| paths.get(cid))
                     .cloned()
                     .unwrap_or_else(|| "未分类".to_owned());
-                if let Some(ref want_tag) = tag_filter
-                    && !item.tags.iter().any(|t| t.to_lowercase() == *want_tag)
-                {
-                    return false;
-                }
-                if !query_tokens.is_empty() {
-                    let hay = format!(
-                        "{}\n{}\n{}\n{}",
-                        item.title,
-                        item.content,
-                        item.tags.join(" "),
-                        item.category_path
-                    )
-                    .to_lowercase();
-                    if !query_tokens.iter().all(|tok| hay.contains(tok)) {
-                        return false;
-                    }
-                }
-                true
-            });
+            }
             Ok(items)
         })
     }
@@ -546,6 +560,10 @@ impl PromptService {
             }
             for (id, _, parent_id, _) in &src_categories {
                 if let Some(pid) = parent_id.as_deref().filter(|p| cat_ids.contains(*p) && *p != id) {
+                    // 防止源库中的多跳环（如 A -> B -> A）破坏分类树
+                    if is_descendant(&tx, id, pid)? {
+                        continue;
+                    }
                     tx.execute(
                         "UPDATE prompt_categories SET parent_id = ?1 WHERE id = ?2 AND parent_id IS NULL",
                         params![pid, id],
@@ -629,7 +647,7 @@ pub(crate) fn index_all_prompts(tx: &Transaction<'_>) -> AppResult<u32> {
 }
 
 fn reindex_all_prompts_in_tx(tx: &Transaction<'_>) -> AppResult<()> {
-    tx.execute("DELETE FROM search_fts WHERE entity_type = 'prompt'", [])?;
+    SearchIndexer::delete_by_type(tx, EntityType::Prompt)?;
     let _ = index_all_prompts(tx)?;
     Ok(())
 }
@@ -657,12 +675,13 @@ fn index_prompt_in_tx(
             entity_id: &prompt.id,
             project_id: None,
             title: &prompt.title,
+            updated_at: &prompt.updated_at,
             body: &body,
         },
     )
 }
 
-fn build_category_path_map(conn: &Connection) -> AppResult<HashMap<String, String>> {
+pub(crate) fn build_category_path_map(conn: &Connection) -> AppResult<HashMap<String, String>> {
     let mut stmt = conn.prepare("SELECT id, parent_id, name FROM prompt_categories")?;
     let mut meta: HashMap<String, (Option<String>, String)> = HashMap::new();
     for row in stmt.query_map([], |r| {
@@ -779,6 +798,17 @@ fn row_to_prompt(row: &Row<'_>) -> rusqlite::Result<Prompt> {
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
     })
+}
+
+fn escape_like_prompt(token: &str) -> String {
+    let mut out = String::with_capacity(token.len());
+    for ch in token.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
 }
 
 pub(crate) fn parse_tags(json: &str) -> Vec<String> {
@@ -954,6 +984,34 @@ mod tests {
         assert_eq!(second.imported_categories, 0);
         assert_eq!(second.imported_prompts, 0);
         assert_eq!(second.skipped_prompts, 61);
+
+        drop((service, db));
+        fs::remove_dir_all(&root).expect("cleanup");
+    }
+
+    #[test]
+    fn import_breaks_two_hop_category_cycles() {
+        let root =
+            std::env::temp_dir().join(format!("atlas-prompt-cycle-{}", uuid::Uuid::new_v4()));
+        let db = DbHandle::open(&root.join("data")).expect("open");
+        let service = PromptService::new(db.clone(), EventBus::new());
+        let src_db = root.join("cycle.db");
+        {
+            let conn = rusqlite::Connection::open(&src_db).expect("open src");
+            conn.execute_batch(
+                "CREATE TABLE categories (id TEXT PRIMARY KEY, name TEXT NOT NULL, parent_id TEXT, sort_order INTEGER NOT NULL);
+                 CREATE TABLE prompts (id TEXT PRIMARY KEY, category TEXT, title TEXT NOT NULL, content TEXT NOT NULL, tags_json TEXT NOT NULL, is_favorite INTEGER NOT NULL, usage_count INTEGER NOT NULL, last_used_at TEXT, sort_order INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+                 INSERT INTO categories VALUES ('a', 'A', 'b', 0), ('b', 'B', 'a', 1);",
+            )
+            .expect("seed cycle");
+        }
+        let imp = service
+            .import_from_prompt_vault_db(&src_db)
+            .expect("import");
+        assert_eq!(imp.imported_categories, 2);
+        let cats = service.list_categories().expect("cats");
+        let rooted = cats.iter().filter(|c| c.parent_id.is_none()).count();
+        assert!(rooted >= 1, "导入必须打断 A->B->A 环路，至少有一个根节点");
 
         drop((service, db));
         fs::remove_dir_all(&root).expect("cleanup");

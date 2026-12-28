@@ -1,8 +1,9 @@
 //! 项目 Markdown 导出、全量 `.zip` 归档与 JSON 导出 Commands。
 
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 use crate::AppState;
+use crate::commands::run_blocking;
 use crate::domain::error::AppResult;
 use crate::exporter::{
     archive::{ExportProjectResult, ImportZipResult},
@@ -10,41 +11,53 @@ use crate::exporter::{
 };
 
 #[tauri::command]
-pub fn preview_project_markdown(
+pub async fn preview_project_markdown(
     state: tauri::State<'_, AppState>,
     project_id: String,
     mode: ExportMode,
 ) -> AppResult<RenderedMarkdown> {
-    state.exporter.preview_project_markdown(&project_id, mode)
+    let exporter = Arc::clone(&state.exporter);
+    run_blocking(move || exporter.preview_project_markdown(&project_id, mode)).await
 }
 
 #[tauri::command]
-pub fn export_project_markdown(
+pub async fn export_project_markdown(
     state: tauri::State<'_, AppState>,
     project_id: String,
     mode: ExportMode,
     dest_path: String,
     include_assets: bool,
 ) -> AppResult<ExportProjectResult> {
-    state
-        .exporter
-        .export_project_markdown(&project_id, mode, Path::new(&dest_path), include_assets)
+    let exporter = Arc::clone(&state.exporter);
+    run_blocking(move || {
+        exporter.export_project_markdown(&project_id, mode, Path::new(&dest_path), include_assets)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn export_full_zip(state: tauri::State<'_, AppState>, dest_path: String) -> AppResult<String> {
-    state.exporter.export_full_zip(Path::new(&dest_path))
+pub async fn export_full_zip(
+    state: tauri::State<'_, AppState>,
+    dest_path: String,
+) -> AppResult<String> {
+    let exporter = Arc::clone(&state.exporter);
+    run_blocking(move || exporter.export_full_zip(Path::new(&dest_path))).await
 }
 
 #[tauri::command]
-pub fn import_full_zip(
+pub async fn import_full_zip(
     state: tauri::State<'_, AppState>,
     zip_path: String,
 ) -> AppResult<ImportZipResult> {
-    state.exporter.import_full_zip(Path::new(&zip_path))
+    let exporter = Arc::clone(&state.exporter);
+    run_blocking(move || exporter.import_full_zip(Path::new(&zip_path))).await
 }
 
 #[tauri::command]
-pub fn export_full_json(state: tauri::State<'_, AppState>, dest_path: String) -> AppResult<String> {
-    state.exporter.export_full_json(Path::new(&dest_path))
+pub async fn export_full_json(
+    state: tauri::State<'_, AppState>,
+    dest_path: String,
+) -> AppResult<String> {
+    let exporter = Arc::clone(&state.exporter);
+    run_blocking(move || exporter.export_full_json(Path::new(&dest_path))).await
 }

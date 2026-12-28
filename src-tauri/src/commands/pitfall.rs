@@ -1,6 +1,9 @@
 //! 踩坑库相关的 Tauri Commands。
 
+use std::sync::Arc;
+
 use crate::AppState;
+use crate::commands::run_blocking;
 use crate::domain::{
     error::AppResult,
     harvest::Harvest,
@@ -8,47 +11,51 @@ use crate::domain::{
 };
 
 #[tauri::command]
-pub fn create_pitfall(
+pub async fn create_pitfall(
     state: tauri::State<'_, AppState>,
     input: CreatePitfallInput,
 ) -> AppResult<Pitfall> {
-    state.pitfalls.create(input)
+    let pitfalls = Arc::clone(&state.pitfalls);
+    run_blocking(move || pitfalls.create(input)).await
 }
 
 #[tauri::command]
-pub fn get_pitfall(state: tauri::State<'_, AppState>, id: String) -> AppResult<Pitfall> {
-    state.pitfalls.get(&id)
+pub async fn get_pitfall(state: tauri::State<'_, AppState>, id: String) -> AppResult<Pitfall> {
+    let pitfalls = Arc::clone(&state.pitfalls);
+    run_blocking(move || pitfalls.get(&id)).await
 }
 
 #[tauri::command]
-pub fn list_pitfalls(
+pub async fn list_pitfalls(
     state: tauri::State<'_, AppState>,
     filter: PitfallFilter,
 ) -> AppResult<Vec<Pitfall>> {
-    state.pitfalls.list(filter)
+    let pitfalls = Arc::clone(&state.pitfalls);
+    run_blocking(move || pitfalls.list(filter)).await
 }
 
 #[tauri::command]
-pub fn update_pitfall(
+pub async fn update_pitfall(
     state: tauri::State<'_, AppState>,
     id: String,
     input: UpdatePitfallInput,
 ) -> AppResult<Pitfall> {
-    state.pitfalls.update(&id, input)
+    let pitfalls = Arc::clone(&state.pitfalls);
+    run_blocking(move || pitfalls.update(&id, input)).await
 }
 
 #[tauri::command]
-pub fn delete_pitfall(state: tauri::State<'_, AppState>, id: String) -> AppResult<()> {
-    state.pitfalls.delete(&id)
+pub async fn delete_pitfall(state: tauri::State<'_, AppState>, id: String) -> AppResult<()> {
+    let pitfalls = Arc::clone(&state.pitfalls);
+    run_blocking(move || pitfalls.delete(&id)).await
 }
 
 #[tauri::command]
-pub fn extract_star_from_pitfall(
+pub async fn extract_star_from_pitfall(
     state: tauri::State<'_, AppState>,
     pitfall_id: String,
     target_project_id: Option<String>,
 ) -> AppResult<Harvest> {
-    state
-        .pitfalls
-        .extract_star_harvest(&pitfall_id, target_project_id)
+    let pitfalls = Arc::clone(&state.pitfalls);
+    run_blocking(move || pitfalls.extract_star_harvest(&pitfall_id, target_project_id)).await
 }

@@ -213,17 +213,6 @@ impl InterviewService {
     }
 }
 
-/// 供 `SearchService::rebuild_index` 复用的全量面试题索引函数（与单条写入共用内容规则）。
-pub(crate) fn index_all_interview_questions(tx: &Transaction<'_>) -> AppResult<u32> {
-    let mut stmt = tx.prepare(&format!("SELECT {COLUMNS} FROM interview_questions"))?;
-    let mut total = 0;
-    for row in stmt.query_map([], row_to_question)? {
-        index_interview_question(tx, &row?)?;
-        total += 1;
-    }
-    Ok(total)
-}
-
 pub(crate) fn index_interview_question(
     tx: &Transaction<'_>,
     item: &InterviewQuestion,
@@ -244,6 +233,7 @@ pub(crate) fn index_interview_question(
             entity_id: &item.id,
             project_id: Some(&item.project_id),
             title: &item.question,
+            updated_at: &item.updated_at,
             body: &body,
         },
     )

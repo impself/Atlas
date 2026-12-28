@@ -10,14 +10,21 @@ use std::{
     process::Command,
 };
 
+use rusqlite::{OptionalExtension, params};
+use uuid::Uuid;
+
 use crate::domain::{
     error::{AppError, AppResult},
-    project::{CreateProjectInput, Project, ProjectKind, ProjectStatus, UpdateProjectInput},
+    now_utc_rfc3339,
+    project::{Project, ProjectKind, ProjectStatus},
     project_import::{DetectedDoc, DetectedSkill, ImportProjectFromFolderInput, ProjectFolderScan},
-    skill::SkillCategory,
+    skill::{Skill, SkillCategory, SkillProficiency},
+    validate_date_range, validate_iso_date,
 };
 use crate::services::{
-    clean_nullable, project_service::ProjectService, skill_service::SkillService,
+    clean_nullable,
+    project_service::{ProjectService, index_project},
+    skill_service::{SkillService, find_exact_by_name_or_alias, index_skill},
 };
 
 const MAX_READ_BYTES: u64 = 128 * 1024;
@@ -139,57 +146,144 @@ pub fn scan_folder(dir_path: &Path) -> AppResult<ProjectFolderScan> {
     })
 }
 
-/// 按用户确认的预览草稿创建项目，并复用 `SkillService` 自动匹配/创建并绑定技术栈。
+/// 按用户确认的预览草稿在单个 SQLite 事务内创建项目并绑定技术栈（防重复导入与半成品残留）。
 pub fn import_from_folder(
     input: ImportProjectFromFolderInput,
     projects: &ProjectService,
-    skills: &SkillService,
+    _skills: &SkillService,
 ) -> AppResult<Project> {
-    let created = projects.create(CreateProjectInput {
-        name: input.name,
-        summary: input.summary,
-        status: input.status,
-        kind: input.kind,
+    let name = input.name.trim();
+    if name.is_empty() {
+        return Err(AppError::Validation("项目名称不能为空".into()));
+    }
+    let start_date = match clean_nullable(input.start_date) {
+        Some(raw) => Some(validate_iso_date(&raw, "开始日期")?),
+        None => None,
+    };
+    let end_date = match clean_nullable(input.end_date) {
+        Some(raw) => Some(validate_iso_date(&raw, "结束日期")?),
+        None => None,
+    };
+    validate_date_range(start_date.as_deref(), end_date.as_deref())?;
+
+    let local_repo_path = clean_nullable(Some(input.local_repo_path));
+    let repo_url = clean_nullable(input.repo_url);
+    let now = now_utc_rfc3339();
+    let project = Project {
+        id: Uuid::now_v7().to_string(),
+        name: name.to_owned(),
+        summary: input.summary.trim().to_owned(),
+        overview_md: input.overview_md,
+        responsibilities_md: String::new(),
+        intro_short_md: String::new(),
+        intro_long_md: String::new(),
+        resume_md: String::new(),
+        architecture_md: input.architecture_md,
+        status: input.status.unwrap_or(ProjectStatus::Idea),
+        kind: input.kind.unwrap_or(ProjectKind::Personal),
         pinned: false,
+        start_date,
+        end_date,
+        repo_url,
+        local_repo_path,
+        demo_url: None,
+        created_at: now.clone(),
+        updated_at: now,
+    };
+
+    projects.db().with_conn(|conn| {
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if let Some(ref repo_path) = project.local_repo_path {
+            let duplicate: Option<String> = tx
+                .query_row(
+                    "SELECT name FROM projects WHERE local_repo_path = ?1 LIMIT 1",
+                    params![repo_path],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if let Some(existing_name) = duplicate {
+                return Err(AppError::Conflict(format!(
+                    "该本地仓库已导入为项目「{existing_name}」，请勿重复导入"
+                )));
+            }
+        }
+
+        tx.execute(
+            "INSERT INTO projects (
+                id, name, summary, overview_md, architecture_md, status, kind, pinned,
+                start_date, end_date, repo_url, local_repo_path, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9, ?10, ?11, ?12, ?12)",
+            params![
+                project.id,
+                project.name,
+                project.summary,
+                project.overview_md,
+                project.architecture_md,
+                project.status.as_str(),
+                project.kind.as_str(),
+                project.start_date,
+                project.end_date,
+                project.repo_url,
+                project.local_repo_path,
+                project.created_at,
+            ],
+        )?;
+        index_project(&tx, &project)?;
+
+        let mut next_order: i32 = 0;
+        for skill_draft in input.skills {
+            let skill_name = skill_draft.name.trim();
+            if skill_name.is_empty() {
+                continue;
+            }
+            let lower = skill_name.to_lowercase();
+            let skill = match find_exact_by_name_or_alias(&tx, &lower)? {
+                Some(existing) => existing,
+                None => {
+                    let created_skill = Skill {
+                        id: Uuid::now_v7().to_string(),
+                        name: skill_name.to_owned(),
+                        aliases: Vec::new(),
+                        category: skill_draft.category,
+                        color: None,
+                        proficiency: SkillProficiency::Learning,
+                        created_at: project.created_at.clone(),
+                        updated_at: project.created_at.clone(),
+                    };
+                    tx.execute(
+                        "INSERT INTO skills (id, name, aliases_json, category, color, proficiency, created_at, updated_at)
+                         VALUES (?1, ?2, '[]', ?3, NULL, ?4, ?5, ?5)",
+                        params![
+                            created_skill.id,
+                            created_skill.name,
+                            created_skill.category.as_str(),
+                            created_skill.proficiency.as_str(),
+                            created_skill.created_at,
+                        ],
+                    )?;
+                    index_skill(&tx, &created_skill)?;
+                    created_skill
+                }
+            };
+            let note = if skill_draft.source_hint.trim().is_empty() {
+                String::new()
+            } else {
+                format!("识别自 {}", skill_draft.source_hint.trim())
+            };
+            tx.execute(
+                "INSERT INTO project_skills (project_id, skill_id, role_note, sort_order)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(project_id, skill_id) DO NOTHING",
+                params![project.id, skill.id, note, next_order],
+            )?;
+            next_order += 1;
+        }
+        tx.commit()?;
+        Ok::<(), AppError>(())
     })?;
 
-    let updated = projects.update(
-        &created.id,
-        UpdateProjectInput {
-            overview_md: Some(input.overview_md),
-            architecture_md: Some(input.architecture_md),
-            repo_url: clean_nullable(input.repo_url),
-            local_repo_path: clean_nullable(Some(input.local_repo_path)),
-            start_date: clean_nullable(input.start_date),
-            end_date: clean_nullable(input.end_date),
-            ..Default::default()
-        },
-    )?;
-
-    for skill in input.skills {
-        let name = skill.name.trim();
-        if name.is_empty() {
-            continue;
-        }
-        let note = if skill.source_hint.trim().is_empty() {
-            String::new()
-        } else {
-            format!("识别自 {}", skill.source_hint.trim())
-        };
-        let bound = skills.create_and_bind_to_project(&updated.id, name, &note)?;
-        // 若是新创建且默认分类仍为 Other，回填识别出的合理分类
-        if bound.category == SkillCategory::Other && skill.category != SkillCategory::Other {
-            let _ = skills.update(
-                &bound.id,
-                crate::domain::skill::UpdateSkillInput {
-                    category: Some(skill.category),
-                    ..Default::default()
-                },
-            );
-        }
-    }
-
-    Ok(updated)
+    projects.publish_created(project.id.clone());
+    Ok(project)
 }
 
 fn read_safe_text(path: &Path) -> Option<String> {

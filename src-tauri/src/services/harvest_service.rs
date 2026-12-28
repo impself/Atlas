@@ -269,9 +269,14 @@ pub(crate) fn index_harvest(tx: &Transaction<'_>, harvest: &Harvest) -> AppResul
             entity_id: &harvest.id,
             project_id: Some(&harvest.project_id),
             title: &harvest.title,
+            updated_at: &harvest.updated_at,
             body: &body,
         },
     )
+}
+
+pub(crate) fn fetch_harvest_in_tx(conn: &Connection, id: &str) -> AppResult<Harvest> {
+    fetch_harvest(conn, id)
 }
 
 fn fetch_harvest(conn: &Connection, id: &str) -> AppResult<Harvest> {

@@ -80,7 +80,7 @@ export const commands = {
 	getNoteBacklinks: (noteId: string, options?: InvokeOptions) => typedError<NoteBacklinks, AppError>(__TAURI_INVOKE("get_note_backlinks", { noteId }, options)),
 	extractNoteFromPitfall: (pitfallId: string, targetFolderId: string | null, customTitle: string | null, options?: InvokeOptions) => typedError<KbNote, AppError>(__TAURI_INVOKE("extract_note_from_pitfall", { pitfallId, targetFolderId, customTitle }, options)),
 	listDerivedNotesFromPitfall: (pitfallId: string, options?: InvokeOptions) => typedError<LinkedNoteRef[], AppError>(__TAURI_INVOKE("list_derived_notes_from_pitfall", { pitfallId }, options)),
-	getAiConfig: (options?: InvokeOptions) => __TAURI_INVOKE<AiConfigView>("get_ai_config", undefined, options),
+	getAiConfig: (options?: InvokeOptions) => typedError<AiConfigView, AppError>(__TAURI_INVOKE("get_ai_config", undefined, options)),
 	saveAiConfig: (input: SaveAiConfigInput, options?: InvokeOptions) => typedError<AiConfigView, AppError>(__TAURI_INVOKE("save_ai_config", { input }, options)),
 	testAiConnection: (options?: InvokeOptions) => typedError<AiTestResult, AppError>(__TAURI_INVOKE("test_ai_connection", undefined, options)),
 	aiAnalyzeProject: (projectId: string, includeLocalDocs: boolean, options?: InvokeOptions) => typedError<AiProjectAnalysis, AppError>(__TAURI_INVOKE("ai_analyze_project", { projectId, includeLocalDocs }, options)),
@@ -105,6 +105,7 @@ export const commands = {
 	getStartupWarnings: (options?: InvokeOptions) => typedError<string[], AppError>(__TAURI_INVOKE("get_startup_warnings", undefined, options)),
 	getDataDir: (options?: InvokeOptions) => typedError<string, AppError>(__TAURI_INVOKE("get_data_dir", undefined, options)),
 	openLocalPath: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("open_local_path", { path }, options)),
+	ackQuitRequest: (options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("ack_quit_request", undefined, options)),
 };
 
 /** Built-in Tauri events */
@@ -395,7 +396,7 @@ export type DetectedSkill = {
 	source_hint: string,
 };
 
-/**  可被检索的实体类型，取值与 `search_fts.entity_type` 一一对应。 */
+/**  可被检索的实体类型，取值与 `search_docs.entity_type` 一一对应。 */
 export type EntityType = "project" | "pitfall" | "decision" | "harvest" | "skill" | "interview_question" | "note" | "prompt";
 
 /**  导出模式。 */

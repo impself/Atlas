@@ -1,36 +1,37 @@
 //! AI 辅助分析 Tauri Commands。
-//! 所有网络推理均通过 `spawn_blocking` 脱离 UI 线程异步执行，防止请求期间界面卡顿。
+//! 所有配置读写与网络推理均脱离 UI 线程异步执行，防止界面卡顿。
 
 use std::sync::Arc;
 
 use crate::AppState;
+use crate::commands::run_blocking;
 use crate::domain::{
     ai::{
         AiConfigView, AiHarvestPolish, AiInterviewReview, AiNoteAnalysis, AiPitfallAnalysis,
         AiProjectAnalysis, AiPromptOptimize, AiTestResult, SaveAiConfigInput,
     },
-    error::{AppError, AppResult},
+    error::AppResult,
 };
 
 #[tauri::command]
-pub fn get_ai_config(state: tauri::State<'_, AppState>) -> AiConfigView {
-    state.ai.get_config()
+pub async fn get_ai_config(state: tauri::State<'_, AppState>) -> AppResult<AiConfigView> {
+    let ai = Arc::clone(&state.ai);
+    run_blocking(move || Ok(ai.get_config())).await
 }
 
 #[tauri::command]
-pub fn save_ai_config(
+pub async fn save_ai_config(
     state: tauri::State<'_, AppState>,
     input: SaveAiConfigInput,
 ) -> AppResult<AiConfigView> {
-    state.ai.save_config(input)
+    let ai = Arc::clone(&state.ai);
+    run_blocking(move || ai.save_config(input)).await
 }
 
 #[tauri::command]
 pub async fn test_ai_connection(state: tauri::State<'_, AppState>) -> AppResult<AiTestResult> {
     let ai = Arc::clone(&state.ai);
-    tauri::async_runtime::spawn_blocking(move || ai.test_connection())
-        .await
-        .map_err(|err| AppError::Internal(format!("AI 任务执行中断: {err}")))?
+    run_blocking(move || ai.test_connection()).await
 }
 
 #[tauri::command]
@@ -41,11 +42,7 @@ pub async fn ai_analyze_project(
 ) -> AppResult<AiProjectAnalysis> {
     let ai = Arc::clone(&state.ai);
     let projects = Arc::clone(&state.projects);
-    tauri::async_runtime::spawn_blocking(move || {
-        ai.analyze_project(&project_id, include_local_docs, &projects)
-    })
-    .await
-    .map_err(|err| AppError::Internal(format!("AI 任务执行中断: {err}")))?
+    run_blocking(move || ai.analyze_project(&project_id, include_local_docs, &projects)).await
 }
 
 #[tauri::command]
@@ -55,9 +52,7 @@ pub async fn ai_analyze_pitfall(
 ) -> AppResult<AiPitfallAnalysis> {
     let ai = Arc::clone(&state.ai);
     let pitfalls = Arc::clone(&state.pitfalls);
-    tauri::async_runtime::spawn_blocking(move || ai.analyze_pitfall(&pitfall_id, &pitfalls))
-        .await
-        .map_err(|err| AppError::Internal(format!("AI 任务执行中断: {err}")))?
+    run_blocking(move || ai.analyze_pitfall(&pitfall_id, &pitfalls)).await
 }
 
 #[tauri::command]
@@ -67,9 +62,7 @@ pub async fn ai_polish_harvest(
 ) -> AppResult<AiHarvestPolish> {
     let ai = Arc::clone(&state.ai);
     let harvests = Arc::clone(&state.harvests);
-    tauri::async_runtime::spawn_blocking(move || ai.polish_harvest(&harvest_id, &harvests))
-        .await
-        .map_err(|err| AppError::Internal(format!("AI 任务执行中断: {err}")))?
+    run_blocking(move || ai.polish_harvest(&harvest_id, &harvests)).await
 }
 
 #[tauri::command]
@@ -79,11 +72,7 @@ pub async fn ai_review_interview_answer(
 ) -> AppResult<AiInterviewReview> {
     let ai = Arc::clone(&state.ai);
     let interviews = Arc::clone(&state.interviews);
-    tauri::async_runtime::spawn_blocking(move || {
-        ai.review_interview_answer(&question_id, &interviews)
-    })
-    .await
-    .map_err(|err| AppError::Internal(format!("AI 任务执行中断: {err}")))?
+    run_blocking(move || ai.review_interview_answer(&question_id, &interviews)).await
 }
 
 #[tauri::command]
@@ -94,9 +83,7 @@ pub async fn ai_analyze_note(
     let ai = Arc::clone(&state.ai);
     let kb = Arc::clone(&state.kb);
     let skills = Arc::clone(&state.skills);
-    tauri::async_runtime::spawn_blocking(move || ai.analyze_note(&note_id, &kb, &skills))
-        .await
-        .map_err(|err| AppError::Internal(format!("AI 任务执行中断: {err}")))?
+    run_blocking(move || ai.analyze_note(&note_id, &kb, &skills)).await
 }
 
 #[tauri::command]
@@ -106,7 +93,5 @@ pub async fn ai_optimize_prompt(
 ) -> AppResult<AiPromptOptimize> {
     let ai = Arc::clone(&state.ai);
     let prompts = Arc::clone(&state.prompts);
-    tauri::async_runtime::spawn_blocking(move || ai.optimize_prompt(&prompt_id, &prompts))
-        .await
-        .map_err(|err| AppError::Internal(format!("AI 任务执行中断: {err}")))?
+    run_blocking(move || ai.optimize_prompt(&prompt_id, &prompts)).await
 }

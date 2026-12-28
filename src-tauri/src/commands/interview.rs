@@ -1,6 +1,9 @@
 //! 项目面试题相关的 Tauri Commands。
 
+use std::sync::Arc;
+
 use crate::AppState;
+use crate::commands::run_blocking;
 use crate::domain::{
     error::AppResult,
     interview::{
@@ -10,39 +13,47 @@ use crate::domain::{
 };
 
 #[tauri::command]
-pub fn create_interview_question(
+pub async fn create_interview_question(
     state: tauri::State<'_, AppState>,
     input: CreateInterviewQuestionInput,
 ) -> AppResult<InterviewQuestion> {
-    state.interviews.create(input)
+    let interviews = Arc::clone(&state.interviews);
+    run_blocking(move || interviews.create(input)).await
 }
 
 #[tauri::command]
-pub fn get_interview_question(
+pub async fn get_interview_question(
     state: tauri::State<'_, AppState>,
     id: String,
 ) -> AppResult<InterviewQuestion> {
-    state.interviews.get(&id)
+    let interviews = Arc::clone(&state.interviews);
+    run_blocking(move || interviews.get(&id)).await
 }
 
 #[tauri::command]
-pub fn list_interview_questions(
+pub async fn list_interview_questions(
     state: tauri::State<'_, AppState>,
     filter: InterviewQuestionFilter,
 ) -> AppResult<Vec<InterviewQuestion>> {
-    state.interviews.list(filter)
+    let interviews = Arc::clone(&state.interviews);
+    run_blocking(move || interviews.list(filter)).await
 }
 
 #[tauri::command]
-pub fn update_interview_question(
+pub async fn update_interview_question(
     state: tauri::State<'_, AppState>,
     id: String,
     input: UpdateInterviewQuestionInput,
 ) -> AppResult<InterviewQuestion> {
-    state.interviews.update(&id, input)
+    let interviews = Arc::clone(&state.interviews);
+    run_blocking(move || interviews.update(&id, input)).await
 }
 
 #[tauri::command]
-pub fn delete_interview_question(state: tauri::State<'_, AppState>, id: String) -> AppResult<()> {
-    state.interviews.delete(&id)
+pub async fn delete_interview_question(
+    state: tauri::State<'_, AppState>,
+    id: String,
+) -> AppResult<()> {
+    let interviews = Arc::clone(&state.interviews);
+    run_blocking(move || interviews.delete(&id)).await
 }

@@ -131,7 +131,7 @@ impl PitfallService {
             } else {
                 format!("WHERE {}", clauses.join(" AND "))
             };
-            let sql = format!("{SELECT_SQL} {where_sql} ORDER BY f.updated_at DESC");
+            let sql = format!("{SELECT_SQL} {where_sql} ORDER BY f.updated_at DESC, f.id ASC");
             let mut stmt = conn.prepare(&sql)?;
             let mut pitfalls = stmt
                 .query_map(params_from_iter(values), row_to_pitfall)?
@@ -312,6 +312,22 @@ impl PitfallService {
             .join("\n\n");
 
             let now = now_utc_rfc3339();
+            let existing_id: Option<String> = tx
+                .query_row(
+                    "SELECT target_id FROM entity_links
+                     WHERE source_type = 'pitfall' AND source_id = ?1
+                       AND target_type = 'harvest' AND relation_type = 'derived_from'
+                     LIMIT 1",
+                    params![&pitfall.id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if let Some(hid) = existing_id
+                && let Ok(existing) =
+                    crate::services::harvest_service::fetch_harvest_in_tx(&tx, &hid)
+            {
+                return Ok::<Harvest, AppError>(existing);
+            }
             let draft = Harvest {
                 id: Uuid::now_v7().to_string(),
                 project_id,
@@ -388,6 +404,7 @@ pub(crate) fn index_pitfall(tx: &Transaction<'_>, pitfall: &Pitfall) -> AppResul
             entity_id: &pitfall.id,
             project_id: pitfall.project_id.as_deref(),
             title: &pitfall.title,
+            updated_at: &pitfall.updated_at,
             body: &body,
         },
     )
@@ -437,6 +454,16 @@ fn replace_pitfall_skills(
         let sid = raw.trim();
         if sid.is_empty() || !seen.insert(sid) {
             continue;
+        }
+        let exists: i64 = tx.query_row(
+            "SELECT count(*) FROM skills WHERE id = ?1",
+            params![sid],
+            |row| row.get(0),
+        )?;
+        if exists == 0 {
+            return Err(AppError::Validation(format!(
+                "关联的技能已不存在（{sid}），请刷新标签后重试"
+            )));
         }
         tx.execute(
             "INSERT INTO pitfall_skills (pitfall_id, skill_id) VALUES (?1, ?2)",
@@ -653,6 +680,22 @@ mod tests {
                 .extract_star_harvest(&p.id, Some("p1".into()))
                 .expect("with target");
             assert_eq!(star.project_id, "p1");
+
+            // 幂等去重与缺失技能友好报错
+            let star_again = service
+                .extract_star_harvest(&p.id, Some("p1".into()))
+                .expect("repeat extract");
+            assert_eq!(star_again.id, star.id);
+            assert!(matches!(
+                service.update(
+                    &p.id,
+                    UpdatePitfallInput {
+                        skill_ids: Some(vec!["deleted-skill-id".into()]),
+                        ..Default::default()
+                    },
+                ),
+                Err(AppError::Validation(_))
+            ));
         });
     }
 }

@@ -4,7 +4,14 @@ pub mod domain;
 pub mod exporter;
 pub mod services;
 
-use std::{path::Path, sync::Arc};
+use std::{
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 use tauri::{
     AppHandle, Emitter, Manager,
@@ -40,10 +47,11 @@ pub struct AppState {
     pub prompts: Arc<PromptService>,
     pub links: Arc<LinkService>,
     pub ai: Arc<AiService>,
-    pub search: SearchService,
-    pub assets: AssetService,
-    pub backups: BackupService,
-    pub exporter: ExportService,
+    pub search: Arc<SearchService>,
+    pub assets: Arc<AssetService>,
+    pub backups: Arc<BackupService>,
+    pub exporter: Arc<ExportService>,
+    pub quit_ack: Arc<AtomicBool>,
 }
 
 impl AppState {
@@ -62,10 +70,11 @@ impl AppState {
         let prompts = Arc::new(PromptService::new(db.clone(), events.clone()));
         let links = Arc::new(LinkService::new(db.clone(), events));
         let ai = Arc::new(AiService::new(data_dir, db.clone()));
-        let search = SearchService::new(db.clone());
-        let assets = AssetService::new(db.clone());
-        let backups = BackupService::new(db.clone());
-        let exporter = ExportService::new(
+        let search = Arc::new(SearchService::new(db.clone()));
+        search.ensure_populated()?;
+        let assets = Arc::new(AssetService::new(db.clone()));
+        let backups = Arc::new(BackupService::new(db.clone()));
+        let exporter = Arc::new(ExportService::new(
             db,
             Arc::clone(&projects),
             Arc::clone(&pitfalls),
@@ -73,7 +82,8 @@ impl AppState {
             Arc::clone(&harvests),
             Arc::clone(&interviews),
             Arc::clone(&links),
-        );
+        ));
+        let quit_ack = Arc::new(AtomicBool::new(false));
 
         Ok(Self {
             projects,
@@ -90,6 +100,7 @@ impl AppState {
             assets,
             backups,
             exporter,
+            quit_ack,
         })
     }
 }
@@ -215,16 +226,29 @@ fn ipc_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::backup::get_startup_warnings,
             commands::backup::get_data_dir,
             commands::backup::open_local_path,
+            commands::backup::ack_quit_request,
         ])
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() -> tauri::Result<()> {
     let builder = ipc_builder();
+    let specta_handler = builder.invoke_handler();
+    let raw_asset_handler = move |invoke: tauri::ipc::Invoke<tauri::Wry>| -> bool {
+        let handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool =
+            tauri::generate_handler![commands::asset::save_image_asset_raw];
+        handler(invoke)
+    };
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(builder.invoke_handler())
+        .invoke_handler(move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
+            if invoke.message.command() == "save_image_asset_raw" {
+                raw_asset_handler(invoke)
+            } else {
+                specta_handler(invoke)
+            }
+        })
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             app.manage(AppState::init(&data_dir)?);
@@ -257,7 +281,21 @@ fn setup_tray(app: &mut tauri::App) -> tauri::Result<()> {
             TRAY_MENU_SHOW_ID => show_main_window(app),
             TRAY_MENU_QUIT_ID => {
                 if app.get_webview_window("main").is_some() {
+                    let ack = app.state::<AppState>().quit_ack.clone();
+                    ack.store(false, Ordering::SeqCst);
                     let _ = app.emit(TRAY_QUIT_EVENT, ());
+                    // 超时兜底：仅当渲染进程 3 秒内连 ACK 都未回传（疑似卡死/崩溃）时强制退出，
+                    // 若已回传 ACK 说明防丢守卫正在正常运行（或正在弹窗等待用户处理），绝不强杀丢数据。
+                    let handle = app.clone();
+                    std::thread::spawn(move || {
+                        for _ in 0..30 {
+                            std::thread::sleep(Duration::from_millis(100));
+                            if ack.load(Ordering::SeqCst) {
+                                return;
+                            }
+                        }
+                        handle.exit(0);
+                    });
                 } else {
                     app.exit(0);
                 }

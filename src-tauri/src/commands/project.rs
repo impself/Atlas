@@ -1,8 +1,9 @@
 //! 项目相关的 Tauri Commands。每个函数只取状态、转调 service，不附加逻辑。
 
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 use crate::AppState;
+use crate::commands::run_blocking;
 use crate::domain::{
     error::AppResult,
     project::{CreateProjectInput, Project, ProjectCard, ProjectFilter, UpdateProjectInput},
@@ -11,54 +12,63 @@ use crate::domain::{
 use crate::services::project_import_service;
 
 #[tauri::command]
-pub fn create_project(
+pub async fn create_project(
     state: tauri::State<'_, AppState>,
     input: CreateProjectInput,
 ) -> AppResult<Project> {
-    state.projects.create(input)
+    let projects = Arc::clone(&state.projects);
+    run_blocking(move || projects.create(input)).await
 }
 
 #[tauri::command]
-pub fn scan_project_folder(dir_path: String) -> AppResult<ProjectFolderScan> {
-    project_import_service::scan_folder(Path::new(&dir_path))
+pub async fn scan_project_folder(dir_path: String) -> AppResult<ProjectFolderScan> {
+    run_blocking(move || project_import_service::scan_folder(Path::new(&dir_path))).await
 }
 
 #[tauri::command]
-pub fn import_project_from_folder(
+pub async fn import_project_from_folder(
     state: tauri::State<'_, AppState>,
     input: ImportProjectFromFolderInput,
 ) -> AppResult<Project> {
-    project_import_service::import_from_folder(input, &state.projects, &state.skills)
+    let projects = Arc::clone(&state.projects);
+    let skills = Arc::clone(&state.skills);
+    run_blocking(move || project_import_service::import_from_folder(input, &projects, &skills))
+        .await
 }
 
 #[tauri::command]
-pub fn get_project(state: tauri::State<'_, AppState>, id: String) -> AppResult<ProjectCard> {
-    state.projects.get(&id)
+pub async fn get_project(state: tauri::State<'_, AppState>, id: String) -> AppResult<ProjectCard> {
+    let projects = Arc::clone(&state.projects);
+    run_blocking(move || projects.get(&id)).await
 }
 
 #[tauri::command]
-pub fn list_projects(state: tauri::State<'_, AppState>) -> AppResult<Vec<Project>> {
-    state.projects.list()
+pub async fn list_projects(state: tauri::State<'_, AppState>) -> AppResult<Vec<Project>> {
+    let projects = Arc::clone(&state.projects);
+    run_blocking(move || projects.list()).await
 }
 
 #[tauri::command]
-pub fn list_project_cards(
+pub async fn list_project_cards(
     state: tauri::State<'_, AppState>,
     filter: ProjectFilter,
 ) -> AppResult<Vec<ProjectCard>> {
-    state.projects.list_cards(filter)
+    let projects = Arc::clone(&state.projects);
+    run_blocking(move || projects.list_cards(filter)).await
 }
 
 #[tauri::command]
-pub fn update_project(
+pub async fn update_project(
     state: tauri::State<'_, AppState>,
     id: String,
     input: UpdateProjectInput,
 ) -> AppResult<Project> {
-    state.projects.update(&id, input)
+    let projects = Arc::clone(&state.projects);
+    run_blocking(move || projects.update(&id, input)).await
 }
 
 #[tauri::command]
-pub fn delete_project(state: tauri::State<'_, AppState>, id: String) -> AppResult<()> {
-    state.projects.delete(&id)
+pub async fn delete_project(state: tauri::State<'_, AppState>, id: String) -> AppResult<()> {
+    let projects = Arc::clone(&state.projects);
+    run_blocking(move || projects.delete(&id)).await
 }

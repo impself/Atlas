@@ -1,8 +1,9 @@
 //! 个人知识库相关的 Tauri Commands。
 
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 use crate::AppState;
+use crate::commands::run_blocking;
 use crate::domain::{
     error::AppResult,
     kb::{
@@ -12,113 +13,120 @@ use crate::domain::{
 };
 
 #[tauri::command]
-pub fn create_kb_folder(
+pub async fn create_kb_folder(
     state: tauri::State<'_, AppState>,
     input: CreateKbFolderInput,
 ) -> AppResult<KbFolder> {
-    state.kb.create_folder(input)
+    let kb = Arc::clone(&state.kb);
+    run_blocking(move || kb.create_folder(input)).await
 }
 
 #[tauri::command]
-pub fn list_kb_folders(state: tauri::State<'_, AppState>) -> AppResult<Vec<KbFolder>> {
-    state.kb.list_folders()
+pub async fn list_kb_folders(state: tauri::State<'_, AppState>) -> AppResult<Vec<KbFolder>> {
+    let kb = Arc::clone(&state.kb);
+    run_blocking(move || kb.list_folders()).await
 }
 
 #[tauri::command]
-pub fn update_kb_folder(
+pub async fn update_kb_folder(
     state: tauri::State<'_, AppState>,
     id: String,
     input: UpdateKbFolderInput,
 ) -> AppResult<KbFolder> {
-    state.kb.update_folder(&id, input)
+    let kb = Arc::clone(&state.kb);
+    run_blocking(move || kb.update_folder(&id, input)).await
 }
 
 #[tauri::command]
-pub fn delete_kb_folder(state: tauri::State<'_, AppState>, id: String) -> AppResult<()> {
-    state.kb.delete_folder(&id)
+pub async fn delete_kb_folder(state: tauri::State<'_, AppState>, id: String) -> AppResult<()> {
+    let kb = Arc::clone(&state.kb);
+    run_blocking(move || kb.delete_folder(&id)).await
 }
 
 #[tauri::command]
-pub fn create_kb_note(
+pub async fn create_kb_note(
     state: tauri::State<'_, AppState>,
     input: CreateKbNoteInput,
 ) -> AppResult<KbNote> {
-    state.kb.create_note(input)
+    let kb = Arc::clone(&state.kb);
+    run_blocking(move || kb.create_note(input)).await
 }
 
 #[tauri::command]
-pub fn get_kb_note(state: tauri::State<'_, AppState>, id: String) -> AppResult<KbNote> {
-    state.kb.get_note(&id)
+pub async fn get_kb_note(state: tauri::State<'_, AppState>, id: String) -> AppResult<KbNote> {
+    let kb = Arc::clone(&state.kb);
+    run_blocking(move || kb.get_note(&id)).await
 }
 
 #[tauri::command]
-pub fn mark_kb_note_accessed(state: tauri::State<'_, AppState>, id: String) -> AppResult<()> {
-    state.kb.mark_note_accessed(&id)
+pub async fn mark_kb_note_accessed(state: tauri::State<'_, AppState>, id: String) -> AppResult<()> {
+    let kb = Arc::clone(&state.kb);
+    run_blocking(move || kb.mark_note_accessed(&id)).await
 }
 
 #[tauri::command]
-pub fn list_kb_notes(
+pub async fn list_kb_notes(
     state: tauri::State<'_, AppState>,
     filter: KbNoteFilter,
 ) -> AppResult<Vec<KbNote>> {
-    state.kb.list_notes(filter)
+    let kb = Arc::clone(&state.kb);
+    run_blocking(move || kb.list_notes(filter)).await
 }
 
 #[tauri::command]
-pub fn update_kb_note(
+pub async fn update_kb_note(
     state: tauri::State<'_, AppState>,
     id: String,
     input: UpdateKbNoteInput,
 ) -> AppResult<KbNote> {
-    state.kb.update_note(&id, input)
+    let kb = Arc::clone(&state.kb);
+    run_blocking(move || kb.update_note(&id, input)).await
 }
 
 #[tauri::command]
-pub fn delete_kb_note(state: tauri::State<'_, AppState>, id: String) -> AppResult<()> {
-    state.kb.delete_note(&id)
+pub async fn delete_kb_note(state: tauri::State<'_, AppState>, id: String) -> AppResult<()> {
+    let kb = Arc::clone(&state.kb);
+    run_blocking(move || kb.delete_note(&id)).await
 }
 
 #[tauri::command]
-pub fn import_kb_markdown_file(
+pub async fn import_kb_markdown_file(
     state: tauri::State<'_, AppState>,
     file_path: String,
     target_folder_id: Option<String>,
 ) -> AppResult<KbImportResult> {
-    state
-        .kb
-        .import_markdown_file(Path::new(&file_path), target_folder_id)
+    let kb = Arc::clone(&state.kb);
+    run_blocking(move || kb.import_markdown_file(Path::new(&file_path), target_folder_id)).await
 }
 
 #[tauri::command]
-pub fn import_kb_markdown_dir(
+pub async fn import_kb_markdown_dir(
     state: tauri::State<'_, AppState>,
     dir_path: String,
     target_folder_id: Option<String>,
 ) -> AppResult<KbImportResult> {
-    state
-        .kb
-        .import_markdown_dir(Path::new(&dir_path), target_folder_id)
+    let kb = Arc::clone(&state.kb);
+    run_blocking(move || kb.import_markdown_dir(Path::new(&dir_path), target_folder_id)).await
 }
 
 #[tauri::command]
-pub fn export_kb_note_markdown(
+pub async fn export_kb_note_markdown(
     state: tauri::State<'_, AppState>,
     note_id: String,
     dest_path: String,
     include_assets: bool,
 ) -> AppResult<KbExportResult> {
-    state
-        .kb
-        .export_note_markdown(&note_id, Path::new(&dest_path), include_assets)
+    let kb = Arc::clone(&state.kb);
+    run_blocking(move || kb.export_note_markdown(&note_id, Path::new(&dest_path), include_assets))
+        .await
 }
 
 #[tauri::command]
-pub fn export_kb_folder_markdown(
+pub async fn export_kb_folder_markdown(
     state: tauri::State<'_, AppState>,
     folder_id: Option<String>,
     dest_dir: String,
 ) -> AppResult<KbExportResult> {
-    state
-        .kb
-        .export_folder_markdown(folder_id, Path::new(&dest_dir))
+    let kb = Arc::clone(&state.kb);
+    run_blocking(move || kb.export_folder_markdown(folder_id, Path::new(&dest_dir))).await
 }

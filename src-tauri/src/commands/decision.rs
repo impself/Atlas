@@ -1,6 +1,9 @@
 //! 轻量 MADR 架构决策相关的 Tauri Commands。
 
+use std::sync::Arc;
+
 use crate::AppState;
+use crate::commands::run_blocking;
 use crate::domain::{
     decision::{CreateDecisionInput, Decision, UpdateDecisionInput},
     error::AppResult,
@@ -8,44 +11,50 @@ use crate::domain::{
 };
 
 #[tauri::command]
-pub fn create_decision(
+pub async fn create_decision(
     state: tauri::State<'_, AppState>,
     input: CreateDecisionInput,
 ) -> AppResult<Decision> {
-    state.decisions.create(input)
+    let decisions = Arc::clone(&state.decisions);
+    run_blocking(move || decisions.create(input)).await
 }
 
 #[tauri::command]
-pub fn get_decision(state: tauri::State<'_, AppState>, id: String) -> AppResult<Decision> {
-    state.decisions.get(&id)
+pub async fn get_decision(state: tauri::State<'_, AppState>, id: String) -> AppResult<Decision> {
+    let decisions = Arc::clone(&state.decisions);
+    run_blocking(move || decisions.get(&id)).await
 }
 
 #[tauri::command]
-pub fn list_decisions(
+pub async fn list_decisions(
     state: tauri::State<'_, AppState>,
     project_id: String,
 ) -> AppResult<Vec<Decision>> {
-    state.decisions.list_for_project(&project_id)
+    let decisions = Arc::clone(&state.decisions);
+    run_blocking(move || decisions.list_for_project(&project_id)).await
 }
 
 #[tauri::command]
-pub fn update_decision(
+pub async fn update_decision(
     state: tauri::State<'_, AppState>,
     id: String,
     input: UpdateDecisionInput,
 ) -> AppResult<Decision> {
-    state.decisions.update(&id, input)
+    let decisions = Arc::clone(&state.decisions);
+    run_blocking(move || decisions.update(&id, input)).await
 }
 
 #[tauri::command]
-pub fn delete_decision(state: tauri::State<'_, AppState>, id: String) -> AppResult<()> {
-    state.decisions.delete(&id)
+pub async fn delete_decision(state: tauri::State<'_, AppState>, id: String) -> AppResult<()> {
+    let decisions = Arc::clone(&state.decisions);
+    run_blocking(move || decisions.delete(&id)).await
 }
 
 #[tauri::command]
-pub fn extract_star_from_decision(
+pub async fn extract_star_from_decision(
     state: tauri::State<'_, AppState>,
     decision_id: String,
 ) -> AppResult<Harvest> {
-    state.decisions.extract_star_harvest(&decision_id)
+    let decisions = Arc::clone(&state.decisions);
+    run_blocking(move || decisions.extract_star_harvest(&decision_id)).await
 }

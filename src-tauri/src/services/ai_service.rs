@@ -30,8 +30,11 @@ const CONFIG_FILE_NAME: &str = "ai-config.json";
 const DEFAULT_BASE_URL: &str = "https://api.deepseek.com/v1";
 const DEFAULT_MODEL: &str = "deepseek-chat";
 const DEFAULT_TIMEOUT_SECS: u32 = 60;
-const MAX_CONTEXT_CHARS: usize = 12_000;
-const MAX_DOC_READ_BYTES: u64 = 64 * 1024;
+const MAX_CONTEXT_CHARS: usize = 60_000;
+const MAX_LOCAL_DOC_CHARS: usize = 12_000;
+const MAX_SKILL_CATALOG_CHARS: usize = 8_000;
+const MAX_DOC_READ_BYTES: u64 = 512 * 1024;
+const MAX_RESPONSE_BYTES: u64 = 2 * 1024 * 1024;
 
 const SYSTEM_GUARD: &str = "你是 Atlas 本地工程知识库的技术写作与面试教练助手。\
 规则：\
@@ -103,7 +106,7 @@ impl AiService {
         if model.is_empty() {
             return Err(AppError::Validation("模型名称不能为空".into()));
         }
-        let mut stored = self.load_stored();
+        let mut stored = self.load_stored_checked()?;
         stored.base_url = base_url;
         stored.model = model;
         stored.timeout_secs = input
@@ -126,8 +129,20 @@ impl AiService {
         }
         let json = serde_json::to_string_pretty(&stored)
             .map_err(|err| AppError::Internal(format!("序列化 AI 配置失败: {err}")))?;
-        fs::write(&self.config_path, json.as_bytes())
-            .map_err(|err| AppError::Internal(format!("保存 AI 配置失败: {err}")))?;
+        let tmp_path = self.config_path.with_extension("json.tmp");
+        let write_result = (|| -> std::io::Result<()> {
+            use std::io::Write;
+            let mut file = fs::File::create(&tmp_path)?;
+            file.write_all(json.as_bytes())?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&tmp_path, &self.config_path)?;
+            Ok(())
+        })();
+        if let Err(err) = write_result {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(AppError::Internal(format!("保存 AI 配置失败: {err}")));
+        }
         Ok(self.get_config())
     }
 
@@ -136,10 +151,9 @@ impl AiService {
         let reply = self.call_chat(
             "你是一个连通性测试助手，仅回复简短中文。",
             "请回复：连接正常",
-            64,
         )?;
         let elapsed = u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX);
-        let stored = self.load_stored();
+        let stored = self.load_stored_checked()?;
         Ok(AiTestResult {
             model: stored.model,
             latency_ms: elapsed,
@@ -188,7 +202,7 @@ impl AiService {
                         used_docs.push(rel.to_owned());
                         sections.push(format!(
                             "本地文档 `{rel}`：\n{}",
-                            truncate_chars(&text, 2400)
+                            truncate_chars(&text, MAX_LOCAL_DOC_CHARS)
                         ));
                     }
                 }
@@ -206,7 +220,7 @@ impl AiService {
             \"resume_md\":\"简历项目描述（2-4条，强动词开头，未出现的指标写[待补充实测数据]）\",\
             \"notes\":[\"需用户重点补充或核实的事项\"]}}\n\n材料如下：\n{context}"
         );
-        let mut parsed: AiProjectAnalysis = self.call_chat_json(&prompt, 1400)?;
+        let mut parsed: AiProjectAnalysis = self.call_chat_json(&prompt)?;
         parsed.context_chars = context_chars;
         parsed.used_docs = used_docs;
         Ok(parsed)
@@ -236,7 +250,7 @@ impl AiService {
             {{\"summary_points\":[\"口述要点\"],\
             \"suggested_questions\":[{{\"question\":\"追问\",\"category\":\"分类（如并发/存储/架构/可靠性）\",\"answer_outline_md\":\"基于已知事实的回答要点，缺失写[待补充]\"}}]}}\n\n记录：\n{context}"
         );
-        self.call_chat_json(&prompt, 1200)
+        self.call_chat_json(&prompt)
     }
 
     /// ③ 亮点润色：输出多角度的单条简历描述候选，忠实事实不编造数字。
@@ -265,7 +279,7 @@ impl AiService {
             {{\"candidates\":[{{\"focus\":\"侧重点\",\"line\":\"一句话简历描述\"}}],\
             \"missing_evidence\":[\"建议补充核实的量化证据或事实\"]}}\n\n材料：\n{context}"
         );
-        self.call_chat_json(&prompt, 900)
+        self.call_chat_json(&prompt)
     }
 
     /// ④ 面试模拟点评：诊断回答结构、深度与证据缺口。
@@ -290,7 +304,7 @@ impl AiService {
             \"improved_outline_md\":\"优化后的 Markdown 回答提纲（仅基于已有事实，缺失写[待补充]）\",\
             \"follow_ups\":[\"2条犀利追问\"]}}\n\n内容：\n{context}"
         );
-        self.call_chat_json(&prompt, 1200)
+        self.call_chat_json(&prompt)
     }
 
     /// ⑤ 知识库长文整理：生成摘要、自测问题并从已有技术栈词典中推荐标签。
@@ -310,14 +324,14 @@ impl AiService {
             &format!("标题：{}\n正文：\n{}", note.title, note.content_md),
             MAX_CONTEXT_CHARS,
         );
-        let catalog_text = truncate_chars(&skill_catalog.join("；"), 2000);
+        let catalog_text = truncate_chars(&skill_catalog.join("；"), MAX_SKILL_CATALOG_CHARS);
         let prompt = format!(
             "请整理以下技术笔记，提炼核心摘要、3 个自测问题，并仅从给定「已有技术词典」中挑选强相关的技术名称（最多 5 个）。输出 JSON：\n\
             {{\"summary_md\":\"Markdown 核心摘要（3-5条要点）\",\
             \"self_test_questions\":[\"自测题\"],\
             \"suggested_skill_names\":[\"严格匹配词典中的技术名称\"]}}\n\n已有技术词典：{catalog_text}\n\n笔记：\n{context}"
         );
-        let mut parsed: AiNoteAnalysis = self.call_chat_json(&prompt, 1000)?;
+        let mut parsed: AiNoteAnalysis = self.call_chat_json(&prompt)?;
 
         let mut matched_ids = Vec::new();
         let mut matched_names = Vec::new();
@@ -357,15 +371,11 @@ impl AiService {
             "请优化以下 AI 提示词，使其角色清晰、指令明确、约束具体、输出格式可控，并且必须原样保留所有 `{{{{变量名}}}}` 占位符不改动或删减。输出 JSON：\n\
             {{\"optimized_content\":\"优化后的完整纯文本提示词\",\"improvements\":[\"改进说明\"],\"detected_variables\":[\"保留的变量名\"]}}\n\n原提示词：\n{context}"
         );
-        self.call_chat_json(&prompt, 1600)
+        self.call_chat_json(&prompt)
     }
 
-    fn call_chat_json<T: DeserializeOwned>(
-        &self,
-        user_prompt: &str,
-        max_tokens: u32,
-    ) -> AppResult<T> {
-        let raw = self.call_chat(SYSTEM_GUARD, user_prompt, max_tokens)?;
+    fn call_chat_json<T: DeserializeOwned>(&self, user_prompt: &str) -> AppResult<T> {
+        let raw = self.call_chat(SYSTEM_GUARD, user_prompt)?;
         let cleaned = extract_json_block(&raw);
         serde_json::from_str::<T>(cleaned).map_err(|err| {
             AppError::Internal(format!(
@@ -375,13 +385,8 @@ impl AiService {
         })
     }
 
-    fn call_chat(
-        &self,
-        system_prompt: &str,
-        user_prompt: &str,
-        max_tokens: u32,
-    ) -> AppResult<String> {
-        let stored = self.load_stored();
+    fn call_chat(&self, system_prompt: &str, user_prompt: &str) -> AppResult<String> {
+        let stored = self.load_stored_checked()?;
         let (api_key, _) = resolve_api_key(&stored.api_key);
         let is_local = is_localhost_url(&stored.base_url);
         if api_key.is_empty() && !is_local {
@@ -394,15 +399,7 @@ impl AiService {
             "{}/chat/completions",
             stored.base_url.trim().trim_end_matches('/')
         );
-        let body = serde_json::json!({
-            "model": stored.model,
-            "temperature": 0.3,
-            "max_tokens": max_tokens,
-            "messages": [
-                { "role": "system", "content": system_prompt },
-                { "role": "user", "content": user_prompt },
-            ]
-        });
+        let body = build_chat_body(&stored.model, system_prompt, user_prompt);
 
         let timeout = Duration::from_secs(u64::from(stored.timeout_secs.clamp(10, 180)));
         let agent = build_ai_agent(timeout);
@@ -415,24 +412,61 @@ impl AiService {
         }
 
         let mut resp = req.send_json(&body).map_err(|err| map_ureq_error(&err))?;
+        let status = resp.status().as_u16();
         let text = resp
             .body_mut()
+            .with_config()
+            .limit(MAX_RESPONSE_BYTES)
             .read_to_string()
-            .map_err(|err| AppError::Internal(format!("读取 AI 响应失败: {err}")))?;
-        let value: serde_json::Value = serde_json::from_str(&text)
-            .map_err(|err| AppError::Internal(format!("解析 AI 响应 JSON 失败: {err}")))?;
-        value
-            .pointer("/choices/0/message/content")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned)
-            .ok_or_else(|| AppError::Internal("AI 响应缺少 choices[0].message.content 字段".into()))
+            .map_err(|err| match err {
+                ureq::Error::BodyExceedsLimit(_) => {
+                    AppError::Internal("AI 响应体超过 2 MB 安全上限，已中止读取。".into())
+                }
+                other => AppError::Internal(format!("读取 AI 响应失败: {other}")),
+            })?;
+        let parsed_json = serde_json::from_str::<serde_json::Value>(&text).ok();
+        if !(200..300).contains(&status) {
+            let detail = parsed_json
+                .as_ref()
+                .and_then(|v| v.pointer("/error/message"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| truncate_chars(text.trim(), 200));
+            return Err(map_http_status_error(status, &detail));
+        }
+        let value = parsed_json.ok_or_else(|| {
+            AppError::Internal(format!(
+                "解析 AI 响应 JSON 失败，原始片段：{}",
+                truncate_chars(text.trim(), 200)
+            ))
+        })?;
+        extract_message_content(&value)
     }
 
     fn load_stored(&self) -> StoredAiConfig {
-        let Ok(text) = fs::read_to_string(&self.config_path) else {
-            return StoredAiConfig::default();
+        self.load_stored_checked().unwrap_or_default()
+    }
+
+    fn load_stored_checked(&self) -> AppResult<StoredAiConfig> {
+        let text = match fs::read_to_string(&self.config_path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(StoredAiConfig::default());
+            }
+            Err(err) => {
+                return Err(AppError::Internal(format!(
+                    "读取 AI 配置文件失败（已中止以保护现有配置）: {err}"
+                )));
+            }
         };
-        serde_json::from_str(&text).unwrap_or_default()
+        serde_json::from_str(&text).map_err(|err| {
+            AppError::Internal(format!(
+                "AI 配置文件已损坏或无法解析，已拒绝静默重置以保护现有 API Key（请手动检查 {}）: {err}",
+                self.config_path.display()
+            ))
+        })
     }
 
     /// 供测试确认与数据库路径隔离。
@@ -448,6 +482,78 @@ impl AiService {
     }
 }
 
+/// 构造 OpenAI 兼容请求体：不传 `max_tokens`，由各模型服务端按自身最大输出上限处理，
+/// 既避免思考型模型（如 GLM / DeepSeek-R1）被小额度截断，也避免写死大数值触发部分模型的 400 上限校验。
+fn build_chat_body(model: &str, system_prompt: &str, user_prompt: &str) -> serde_json::Value {
+    serde_json::json!({
+        "model": model,
+        "temperature": 0.3,
+        "messages": [
+            { "role": "system", "content": system_prompt },
+            { "role": "user", "content": user_prompt },
+        ]
+    })
+}
+
+/// 解析 OpenAI 兼容响应正文，兼容字符串与文本分片数组，并对推理截断 / 200 错误体给出明确诊断。
+fn extract_message_content(value: &serde_json::Value) -> AppResult<String> {
+    if let Some(err_msg) = value
+        .pointer("/error/message")
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+    {
+        return Err(AppError::Internal(format!("AI 服务返回错误：{err_msg}")));
+    }
+
+    if let Some(content) = value.pointer("/choices/0/message/content") {
+        if let Some(text) = content.as_str()
+            && !text.trim().is_empty()
+        {
+            return Ok(text.to_owned());
+        }
+        if let Some(parts) = content.as_array() {
+            let joined: String = parts
+                .iter()
+                .filter_map(|part| {
+                    part.get("text")
+                        .and_then(serde_json::Value::as_str)
+                        .or_else(|| part.as_str())
+                })
+                .collect();
+            if !joined.trim().is_empty() {
+                return Ok(joined);
+            }
+        }
+    }
+
+    let finish_reason = value
+        .pointer("/choices/0/finish_reason")
+        .and_then(serde_json::Value::as_str);
+    let has_reasoning = value
+        .pointer("/choices/0/message/reasoning_content")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty());
+
+    if finish_reason == Some("length") {
+        if has_reasoning {
+            return Err(AppError::Internal(
+                "模型思考过程耗尽了服务端输出上限，正文为空，请重试或更换模型。".into(),
+            ));
+        }
+        return Err(AppError::Internal(
+            "模型输出达到服务端长度上限被截断，正文为空，请重试。".into(),
+        ));
+    }
+
+    let top_keys = value
+        .as_object()
+        .map(|obj| obj.keys().cloned().collect::<Vec<_>>().join(", "))
+        .unwrap_or_default();
+    Err(AppError::Internal(format!(
+        "AI 响应缺少有效的 choices[0].message.content 字段（顶层字段：{top_keys}）"
+    )))
+}
+
 fn build_ai_agent(timeout: Duration) -> ureq::Agent {
     // ureq 3.x 默认 TlsProvider 是 Rustls；本仓库关闭了 rustls 特性以避开 Windows MinGW 下 aws-lc-rs，
     // 必须显式切换到 NativeTls，并通过 PlatformVerifier 使用系统根证书存储。
@@ -457,6 +563,7 @@ fn build_ai_agent(timeout: Duration) -> ureq::Agent {
         .build();
     ureq::Agent::config_builder()
         .tls_config(tls)
+        .http_status_as_error(false)
         .timeout_global(Some(timeout))
         .build()
         .into()
@@ -495,20 +602,27 @@ fn mask_secret(secret: &str) -> String {
     format!("••••••{suffix}")
 }
 
+fn map_http_status_error(status: u16, detail: &str) -> AppError {
+    let suffix = if detail.is_empty() {
+        String::new()
+    } else {
+        format!("：{detail}")
+    };
+    match status {
+        401 | 403 => AppError::Validation(format!(
+            "AI 鉴权失败（{status}），请检查 API Key 是否有效{suffix}"
+        )),
+        404 => AppError::Validation(format!(
+            "AI 接口地址不存在（404），请确认 Base URL 是否包含 `/v1` 且模型名正确{suffix}"
+        )),
+        429 => AppError::Internal(format!("AI 服务触发限流（429），请稍后重试{suffix}")),
+        code => AppError::Internal(format!("AI 接口返回错误状态码 {code}{suffix}")),
+    }
+}
+
 fn map_ureq_error(err: &ureq::Error) -> AppError {
     match err {
-        ureq::Error::StatusCode(401) | ureq::Error::StatusCode(403) => {
-            AppError::Validation("AI 鉴权失败（401/403），请检查 API Key 是否有效。".into())
-        }
-        ureq::Error::StatusCode(404) => AppError::Validation(
-            "AI 接口地址不存在（404），请确认 Base URL 是否包含 `/v1` 且模型名正确。".into(),
-        ),
-        ureq::Error::StatusCode(429) => {
-            AppError::Internal("AI 服务触发限流（429），请稍后重试。".into())
-        }
-        ureq::Error::StatusCode(code) => {
-            AppError::Internal(format!("AI 接口返回错误状态码：{code}"))
-        }
+        ureq::Error::StatusCode(code) => map_http_status_error(*code, ""),
         ureq::Error::Timeout(_) => {
             AppError::Internal("AI 请求超时，可在设置中调大超时秒数或缩短输入。".into())
         }
@@ -568,9 +682,78 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
 mod tests {
     use std::{fs, path::PathBuf, time::Duration};
 
-    use super::{AiService, build_ai_agent, extract_json_block, mask_secret};
+    use super::{
+        AiService, build_ai_agent, build_chat_body, extract_json_block, extract_message_content,
+        mask_secret,
+    };
     use crate::db::DbHandle;
     use crate::domain::ai::SaveAiConfigInput;
+
+    #[test]
+    fn omits_max_tokens_so_provider_uses_model_limit() {
+        let body = build_chat_body("glm-5.3-flash", "sys", "user");
+        assert!(body.get("max_tokens").is_none());
+        assert_eq!(body["model"], "glm-5.3-flash");
+        assert_eq!(body["messages"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn extracts_message_content_and_diagnoses_reasoning_truncation() {
+        let plain = serde_json::json!({
+            "choices": [{ "message": { "content": "连接正常" }, "finish_reason": "stop" }]
+        });
+        assert_eq!(extract_message_content(&plain).unwrap(), "连接正常");
+
+        let parts = serde_json::json!({
+            "choices": [{
+                "message": { "content": [{ "type": "text", "text": "第一段" }, { "type": "text", "text": "第二段" }] },
+                "finish_reason": "stop"
+            }]
+        });
+        assert_eq!(extract_message_content(&parts).unwrap(), "第一段第二段");
+
+        let truncated_reasoning = serde_json::json!({
+            "choices": [{
+                "finish_reason": "length",
+                "message": { "content": "", "reasoning_content": "thinking..." }
+            }]
+        });
+        let err = extract_message_content(&truncated_reasoning)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("思考过程耗尽"), "实际错误：{err}");
+
+        let truncated_null = serde_json::json!({
+            "choices": [{
+                "finish_reason": "length",
+                "message": { "content": null, "reasoning_content": "thinking..." }
+            }]
+        });
+        assert!(
+            extract_message_content(&truncated_null)
+                .unwrap_err()
+                .to_string()
+                .contains("思考过程耗尽")
+        );
+
+        let error_body = serde_json::json!({
+            "error": { "message": "quota exceeded" }
+        });
+        assert!(
+            extract_message_content(&error_body)
+                .unwrap_err()
+                .to_string()
+                .contains("quota exceeded")
+        );
+
+        let missing = serde_json::json!({ "unexpected": 1 });
+        assert!(
+            extract_message_content(&missing)
+                .unwrap_err()
+                .to_string()
+                .contains("unexpected")
+        );
+    }
 
     #[test]
     fn builds_agent_with_native_tls_and_platform_roots() {
@@ -643,6 +826,24 @@ mod tests {
             .expect("clear");
         assert!(!cleared.has_api_key);
         assert!(cleared.ready, "本地 Ollama 端点免 Key 也应视为就绪");
+
+        // 原子写入不得残留 .tmp 文件；配置文件损坏时必须拒绝静默覆盖
+        assert!(!ai.config_path().with_extension("json.tmp").exists());
+        fs::write(ai.config_path(), "{corrupt json").expect("corrupt config");
+        let err = ai
+            .save_config(SaveAiConfigInput {
+                base_url: "https://api.deepseek.com/v1".into(),
+                model: "deepseek-chat".into(),
+                api_key: None,
+                clear_api_key: false,
+                timeout_secs: None,
+            })
+            .expect_err("must reject overwriting corrupt config");
+        assert!(err.to_string().contains("拒绝静默重置"));
+        assert_eq!(
+            fs::read_to_string(ai.config_path()).expect("still untouched"),
+            "{corrupt json"
+        );
 
         drop((ai, db));
         fs::remove_dir_all(&root).expect("cleanup");

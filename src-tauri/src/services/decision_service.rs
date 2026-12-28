@@ -41,12 +41,16 @@ impl DecisionService {
             return Err(AppError::Validation("必须指定所属项目".into()));
         }
         let now = now_utc_rfc3339();
+        let decided_on = match clean_nullable(input.decided_on) {
+            Some(raw) => crate::domain::validate_iso_date(&raw, "决策日期")?,
+            None => today_utc_date(),
+        };
         let decision = Decision {
             id: Uuid::now_v7().to_string(),
             project_id: project_id.to_owned(),
             title: title.to_owned(),
             status: input.status.unwrap_or(DecisionStatus::Proposed),
-            decided_on: clean_nullable(input.decided_on).unwrap_or_else(today_utc_date),
+            decided_on,
             context_md: input.context_md,
             alternatives_md: input.alternatives_md,
             choice_md: input.choice_md,
@@ -118,8 +122,12 @@ impl DecisionService {
             if let Some(status) = input.status {
                 decision.status = status;
             }
-            if let Some(decided_on) = clean_nullable(input.decided_on) {
-                decision.decided_on = decided_on;
+            if let Some(raw_date) = input.decided_on {
+                let trimmed = raw_date.trim();
+                if trimmed.is_empty() {
+                    return Err(AppError::Validation("决策日期不能为空".into()));
+                }
+                decision.decided_on = crate::domain::validate_iso_date(trimmed, "决策日期")?;
             }
             if let Some(v) = input.context_md {
                 decision.context_md = v;
@@ -193,11 +201,27 @@ impl DecisionService {
         Ok(())
     }
 
-    /// 从高价值 ADR 一键提炼生成 STAR 收获草稿。
+    /// 从高价值 ADR 一键提炼生成 STAR 收获草稿（幂等去重：已提炼过则返回既有亮点）。
     pub fn extract_star_harvest(&self, decision_id: &str) -> AppResult<Harvest> {
-        let harvest = self.db.with_conn(|conn| {
+        let (harvest, created) = self.db.with_conn(|conn| {
             let tx = conn.transaction()?;
             let decision = fetch_decision(&tx, decision_id)?;
+            let existing_id: Option<String> = tx
+                .query_row(
+                    "SELECT target_id FROM entity_links
+                     WHERE source_type = 'decision' AND source_id = ?1
+                       AND target_type = 'harvest' AND relation_type = 'derived_from'
+                     LIMIT 1",
+                    params![&decision.id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if let Some(hid) = existing_id
+                && let Ok(existing) =
+                    crate::services::harvest_service::fetch_harvest_in_tx(&tx, &hid)
+            {
+                return Ok::<(Harvest, bool), AppError>((existing, false));
+            }
             let action = [
                 (!decision.choice_md.trim().is_empty())
                     .then(|| format!("**最终选择**\n{}", decision.choice_md.trim())),
@@ -237,12 +261,14 @@ impl DecisionService {
                 title: decision.title,
                 project_id: Some(decision.project_id),
             });
-            Ok::<Harvest, AppError>(loaded)
+            Ok::<(Harvest, bool), AppError>((loaded, true))
         })?;
 
-        self.events.publish(&DomainEvent::HarvestCreated {
-            id: harvest.id.clone(),
-        });
+        if created {
+            self.events.publish(&DomainEvent::HarvestCreated {
+                id: harvest.id.clone(),
+            });
+        }
         Ok(harvest)
     }
 }
@@ -265,6 +291,7 @@ pub(crate) fn index_decision(tx: &Transaction<'_>, decision: &Decision) -> AppRe
             entity_id: &decision.id,
             project_id: Some(&decision.project_id),
             title: &decision.title,
+            updated_at: &decision.updated_at,
             body: &body,
         },
     )
@@ -349,6 +376,32 @@ mod tests {
         let star = service.extract_star_harvest(&d1.id).expect("star");
         assert!(star.star_task_md.contains("ProseMirror JSON"));
         assert!(star.star_action_md.contains("Tiptap v3"));
+
+        // 幂等去重：再次提炼返回同一条亮点
+        let star_again = service.extract_star_harvest(&d1.id).expect("star again");
+        assert_eq!(star_again.id, star.id);
+
+        // 清空或非法日期必须被拒绝，不得静默保留旧值
+        assert!(matches!(
+            service.update(
+                &d1.id,
+                UpdateDecisionInput {
+                    decided_on: Some("   ".into()),
+                    ..Default::default()
+                },
+            ),
+            Err(AppError::Validation(_))
+        ));
+        assert!(matches!(
+            service.update(
+                &d1.id,
+                UpdateDecisionInput {
+                    decided_on: Some("2026-02-30".into()),
+                    ..Default::default()
+                },
+            ),
+            Err(AppError::Validation(_))
+        ));
 
         drop(service);
         drop(db);

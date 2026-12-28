@@ -340,7 +340,8 @@ impl SkillService {
                  VALUES (?1, ?2, ?3, ?4)
                  ON CONFLICT(project_id, skill_id) DO UPDATE SET role_note = excluded.role_note",
                 params![project_id, skill_id, role_note, next_order],
-            )?;
+            )
+            .map_err(|err| map_skill_fk_error(err, project_id, skill_id))?;
             tx.commit()?;
             Ok::<(), AppError>(())
         })?;
@@ -363,7 +364,7 @@ impl SkillService {
         }
         let lower = name.to_lowercase();
         let (skill, created) = self.db.with_conn(|conn| {
-            let tx = conn.transaction()?;
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let existing = find_exact_by_name_or_alias(&tx, &lower)?;
             let (skill, created) = match existing {
                 Some(skill) => (skill, false),
@@ -379,7 +380,7 @@ impl SkillService {
                         created_at: now.clone(),
                         updated_at: now,
                     };
-                    tx.execute(
+                    match tx.execute(
                         "INSERT INTO skills (id, name, aliases_json, category, color, proficiency, created_at, updated_at)
                          VALUES (?1, ?2, '[]', ?3, NULL, ?4, ?5, ?5)",
                         params![
@@ -389,9 +390,22 @@ impl SkillService {
                             skill.proficiency.as_str(),
                             skill.created_at,
                         ],
-                    )?;
-                    index_skill(&tx, &skill)?;
-                    (skill, true)
+                    ) {
+                        Ok(_) => {
+                            index_skill(&tx, &skill)?;
+                            (skill, true)
+                        }
+                        Err(err) if is_unique_violation(&err) => {
+                            if let Some(found) = find_exact_by_name_or_alias(&tx, &lower)? {
+                                (found, false)
+                            } else {
+                                return Err(AppError::Conflict(format!(
+                                    "技能名称已存在: {name}"
+                                )));
+                            }
+                        }
+                        Err(err) => return Err(err.into()),
+                    }
                 }
             };
             let next_order: i32 = tx.query_row(
@@ -404,7 +418,8 @@ impl SkillService {
                  VALUES (?1, ?2, ?3, ?4)
                  ON CONFLICT(project_id, skill_id) DO NOTHING",
                 params![project_id, skill.id, role_note.trim(), next_order],
-            )?;
+            )
+            .map_err(|err| map_skill_fk_error(err, project_id, &skill.id))?;
             tx.commit()?;
             Ok::<(Skill, bool), AppError>((skill, created))
         })?;
@@ -526,17 +541,21 @@ impl SkillService {
                 params![source_id],
             )?;
 
-            // 迁移通用 entity_links（防止重复主键报错）
+            // 迁移通用 entity_links（防止重复主键报错，且排除产生指向自身的自环行）
             tx.execute(
                 "INSERT OR IGNORE INTO entity_links (source_type, source_id, target_type, target_id, relation_type, created_at)
                  SELECT source_type, ?2, target_type, target_id, relation_type, created_at
-                 FROM entity_links WHERE source_type = 'skill' AND source_id = ?1",
+                 FROM entity_links
+                 WHERE source_type = 'skill' AND source_id = ?1
+                   AND NOT (target_type = 'skill' AND target_id IN (?1, ?2))",
                 params![source_id, target_id],
             )?;
             tx.execute(
                 "INSERT OR IGNORE INTO entity_links (source_type, source_id, target_type, target_id, relation_type, created_at)
                  SELECT source_type, source_id, target_type, ?2, relation_type, created_at
-                 FROM entity_links WHERE target_type = 'skill' AND target_id = ?1",
+                 FROM entity_links
+                 WHERE target_type = 'skill' AND target_id = ?1
+                   AND NOT (source_type = 'skill' AND source_id IN (?1, ?2))",
                 params![source_id, target_id],
             )?;
             tx.execute(
@@ -572,12 +591,37 @@ pub(crate) fn index_skill(tx: &Transaction<'_>, skill: &Skill) -> AppResult<()> 
             entity_id: &skill.id,
             project_id: None,
             title: &skill.name,
+            updated_at: &skill.updated_at,
             body: &body,
         },
     )
 }
 
-fn find_exact_by_name_or_alias(conn: &Connection, lower_name: &str) -> AppResult<Option<Skill>> {
+fn is_unique_violation(err: &rusqlite::Error) -> bool {
+    matches!(
+        err,
+        rusqlite::Error::SqliteFailure(e, _)
+            if e.code == rusqlite::ErrorCode::ConstraintViolation
+                && (e.extended_code == 2067 || e.extended_code == 1555)
+    )
+}
+
+fn map_skill_fk_error(err: rusqlite::Error, project_id: &str, skill_id: &str) -> AppError {
+    if matches!(
+        &err,
+        rusqlite::Error::SqliteFailure(e, _) if e.code == rusqlite::ErrorCode::ConstraintViolation
+    ) {
+        return AppError::NotFound(format!(
+            "关联的项目或技能已不存在（project={project_id}, skill={skill_id}）"
+        ));
+    }
+    err.into()
+}
+
+pub(crate) fn find_exact_by_name_or_alias(
+    conn: &Connection,
+    lower_name: &str,
+) -> AppResult<Option<Skill>> {
     let mut stmt = conn.prepare(&format!("SELECT {COLUMNS} FROM skills"))?;
     let skills = stmt
         .query_map([], row_to_skill)?
@@ -742,7 +786,10 @@ mod tests {
             let fts_id: String = db
                 .with_conn(|conn| {
                     Ok::<_, AppError>(conn.query_row(
-                        "SELECT entity_id FROM search_fts WHERE search_fts MATCH '\"Postgres\"'",
+                        "SELECT d.entity_id
+                         FROM search_fts
+                         JOIN search_docs d ON d.id = search_fts.rowid
+                         WHERE search_fts MATCH '\"Postgres\"'",
                         [],
                         |row| row.get(0),
                     )?)
@@ -791,6 +838,52 @@ mod tests {
                 })
                 .expect_err("dup");
             assert!(matches!(err, AppError::Conflict(_)));
+        });
+    }
+
+    #[test]
+    fn merge_prevents_self_loops_and_bind_reports_missing_skill() {
+        with_skill_env(|service, db| {
+            let a = service
+                .create(CreateSkillInput {
+                    name: "SkillA".into(),
+                    ..Default::default()
+                })
+                .expect("a");
+            let b = service
+                .create(CreateSkillInput {
+                    name: "SkillB".into(),
+                    ..Default::default()
+                })
+                .expect("b");
+            db.with_conn(|conn| {
+                conn.execute("INSERT INTO projects (id, name) VALUES ('p1', 'Atlas')", [])?;
+                conn.execute(
+                    "INSERT INTO entity_links (source_type, source_id, target_type, target_id, relation_type)
+                     VALUES ('skill', ?1, 'skill', ?2, 'relates_to')",
+                    rusqlite::params![&a.id, &b.id],
+                )?;
+                Ok::<_, AppError>(())
+            })
+            .expect("seed link");
+
+            service.merge(&a.id, &b.id).expect("merge");
+            let self_loops: i64 = db
+                .with_conn(|conn| {
+                    Ok::<_, AppError>(conn.query_row(
+                        "SELECT count(*) FROM entity_links
+                         WHERE source_type = 'skill' AND target_type = 'skill' AND source_id = target_id",
+                        [],
+                        |r| r.get(0),
+                    )?)
+                })
+                .expect("count self loops");
+            assert_eq!(self_loops, 0);
+
+            assert!(matches!(
+                service.bind_to_project("p1", "missing-skill", ""),
+                Err(AppError::NotFound(_))
+            ));
         });
     }
 }

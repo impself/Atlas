@@ -232,37 +232,65 @@ fn detect_image_ext(bytes: &[u8], _ext_hint: Option<&str>) -> AppResult<&'static
 fn collect_referenced_assets(conn: &Connection, paths: &mut HashSet<String>) -> AppResult<()> {
     let project_fields = if conn.column_exists(None, "projects", "architecture_md")? {
         "SELECT overview_md || '\n' || responsibilities_md || '\n' || intro_short_md ||
-                '\n' || intro_long_md || '\n' || resume_md || '\n' || architecture_md FROM projects"
+                '\n' || intro_long_md || '\n' || resume_md || '\n' || architecture_md
+         FROM projects
+         WHERE overview_md LIKE '%assets/%' OR responsibilities_md LIKE '%assets/%'
+            OR intro_short_md LIKE '%assets/%' OR intro_long_md LIKE '%assets/%'
+            OR resume_md LIKE '%assets/%' OR architecture_md LIKE '%assets/%'"
     } else if conn.column_exists(None, "projects", "responsibilities_md")? {
         "SELECT overview_md || '\n' || responsibilities_md || '\n' || intro_short_md ||
-                '\n' || intro_long_md || '\n' || resume_md FROM projects"
+                '\n' || intro_long_md || '\n' || resume_md
+         FROM projects
+         WHERE overview_md LIKE '%assets/%' OR responsibilities_md LIKE '%assets/%'
+            OR intro_short_md LIKE '%assets/%' OR intro_long_md LIKE '%assets/%'
+            OR resume_md LIKE '%assets/%'"
     } else {
         "SELECT overview_md FROM projects WHERE overview_md LIKE '%assets/%'"
     };
     let pitfall_fields = if conn.column_exists(None, "pitfalls", "investigation_md")? {
         "SELECT symptom_md || '\n' || investigation_md || '\n' || root_cause_md ||
-                '\n' || solution_md || '\n' || verification_md FROM pitfalls"
+                '\n' || solution_md || '\n' || verification_md
+         FROM pitfalls
+         WHERE symptom_md LIKE '%assets/%' OR investigation_md LIKE '%assets/%'
+            OR root_cause_md LIKE '%assets/%' OR solution_md LIKE '%assets/%'
+            OR verification_md LIKE '%assets/%'"
     } else {
-        "SELECT symptom_md || '\n' || root_cause_md || '\n' || solution_md FROM pitfalls"
+        "SELECT symptom_md || '\n' || root_cause_md || '\n' || solution_md
+         FROM pitfalls
+         WHERE symptom_md LIKE '%assets/%' OR root_cause_md LIKE '%assets/%'
+            OR solution_md LIKE '%assets/%'"
     };
     let harvest_fields = if conn.column_exists(None, "harvests", "evidence_md")? {
         "SELECT content_md || '\n' || star_situation_md || '\n' || star_task_md ||
-                '\n' || star_action_md || '\n' || star_result_md || '\n' || evidence_md FROM harvests"
+                '\n' || star_action_md || '\n' || star_result_md || '\n' || evidence_md
+         FROM harvests
+         WHERE content_md LIKE '%assets/%' OR star_situation_md LIKE '%assets/%'
+            OR star_task_md LIKE '%assets/%' OR star_action_md LIKE '%assets/%'
+            OR star_result_md LIKE '%assets/%' OR evidence_md LIKE '%assets/%'"
     } else {
         "SELECT content_md || '\n' || star_situation_md || '\n' || star_task_md ||
-                '\n' || star_action_md || '\n' || star_result_md FROM harvests"
+                '\n' || star_action_md || '\n' || star_result_md
+         FROM harvests
+         WHERE content_md LIKE '%assets/%' OR star_situation_md LIKE '%assets/%'
+            OR star_task_md LIKE '%assets/%' OR star_action_md LIKE '%assets/%'
+            OR star_result_md LIKE '%assets/%'"
     };
     let queries = [
         ("projects", project_fields),
         ("pitfalls", pitfall_fields),
         (
             "decisions",
-            "SELECT context_md || '\n' || alternatives_md || '\n' || choice_md || '\n' || rationale_md FROM decisions",
+            "SELECT context_md || '\n' || alternatives_md || '\n' || choice_md || '\n' || rationale_md
+             FROM decisions
+             WHERE context_md LIKE '%assets/%' OR alternatives_md LIKE '%assets/%'
+                OR choice_md LIKE '%assets/%' OR rationale_md LIKE '%assets/%'",
         ),
         ("harvests", harvest_fields),
         (
             "interview_questions",
-            "SELECT answer_md || '\n' || follow_up_md FROM interview_questions",
+            "SELECT answer_md || '\n' || follow_up_md
+             FROM interview_questions
+             WHERE answer_md LIKE '%assets/%' OR follow_up_md LIKE '%assets/%'",
         ),
         (
             "kb_notes",
