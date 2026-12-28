@@ -73,6 +73,7 @@ impl SkillService {
             .map_err(|err| map_conflict(err, format!("技能已存在: {}", skill.name)))?;
             index_skill(&tx, &skill)?;
             crate::services::kb_service::reindex_notes_for_skill(&tx, &skill.id)?;
+            crate::services::pitfall_service::reindex_pitfalls_for_skill(&tx, &skill.id)?;
             tx.commit()?;
             Ok::<(), AppError>(())
         })?;
@@ -264,6 +265,7 @@ impl SkillService {
             .map_err(|err| map_conflict(err, format!("技能名称已存在: {}", skill.name)))?;
             index_skill(&tx, &skill)?;
             crate::services::kb_service::reindex_notes_for_skill(&tx, &skill.id)?;
+            crate::services::pitfall_service::reindex_pitfalls_for_skill(&tx, &skill.id)?;
             tx.commit()?;
             Ok::<Skill, AppError>(skill)
         })?;
@@ -294,31 +296,20 @@ impl SkillService {
                     affected_notes.push(row?);
                 }
             }
+            let mut affected_pitfalls = Vec::new();
+            {
+                let mut stmt =
+                    tx.prepare("SELECT pitfall_id FROM pitfall_skills WHERE skill_id = ?1")?;
+                for row in stmt.query_map(params![id], |r| r.get::<_, String>(0))? {
+                    affected_pitfalls.push(row?);
+                }
+            }
             tx.execute("DELETE FROM skills WHERE id = ?1", params![id])?;
             for note_id in affected_notes {
-                let mut stmt = tx.prepare(
-                    "SELECT id, folder_id, title, content_md, is_favorite, last_accessed_at, created_at, updated_at
-                     FROM kb_notes WHERE id = ?1",
-                )?;
-                if let Some(note) = stmt
-                    .query_map(params![note_id], |r| {
-                        Ok(crate::domain::kb::KbNote {
-                            id: r.get(0)?,
-                            folder_id: r.get(1)?,
-                            folder_path: String::new(),
-                            title: r.get(2)?,
-                            content_md: r.get(3)?,
-                            is_favorite: r.get(4)?,
-                            last_accessed_at: r.get(5)?,
-                            skills: Vec::new(),
-                            created_at: r.get(6)?,
-                            updated_at: r.get(7)?,
-                        })
-                    })?
-                    .next()
-                {
-                    crate::services::kb_service::index_note_in_tx(&tx, &note?)?;
-                }
+                crate::services::kb_service::reindex_note_by_id(&tx, &note_id)?;
+            }
+            for pitfall_id in affected_pitfalls {
+                crate::services::pitfall_service::reindex_pitfall_by_id(&tx, &pitfall_id)?;
             }
             tx.commit()?;
             Ok::<(), AppError>(())
@@ -557,6 +548,7 @@ impl SkillService {
 
             index_skill(&tx, &target)?;
             crate::services::kb_service::reindex_notes_for_skill(&tx, &target.id)?;
+            crate::services::pitfall_service::reindex_pitfalls_for_skill(&tx, &target.id)?;
             SearchIndexer::delete(&tx, EntityType::Skill, source_id)?;
             tx.execute("DELETE FROM skills WHERE id = ?1", params![source_id])?;
             tx.commit()?;

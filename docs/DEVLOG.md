@@ -297,3 +297,15 @@
 - **编辑器增强（B2）**：新增 `code-block-view.tsx`（代码块语言选择与一键复制，保留 `mermaid` 原文标识）；`relative-image.tsx` 支持点击弹窗放大预览；`markdown-editor.tsx` 增加可选长文目录（H1–H3，跳过代码围栏）与可视化/源码编辑切换。
 - **前端工作台**：新增 `src/features/kb/{api.ts, templates.ts, kb-folder-tree.tsx, knowledge-base-page.tsx}`（三栏布局、HTML5 拖放移动文件夹与笔记、4 套 PRD 模板、搜索与技术筛选、收藏/最近访问/最近编辑、原生文件/目录导入反馈清单与导出反馈）；侧栏新增一级导航「知识库 `/kb`」，`CommandPalette` 支持 `note` 跳转，`skills-page.tsx` 支持笔记反查跳转。
 - **验证**：`pnpm check:rust` 全绿（`cargo fmt --check`、`clippy -D warnings`、`cargo test` 67 passed / 1 ignored）；`pnpm typecheck`、`pnpm lint`（0 错误 0 警告）、`pnpm build` 通过（`dist/assets/index-CBfgsEHi.js 1,439.81 kB`）。
+
+## 2026-12-28 — 阶段 C 完成（C1–C3：项目与知识互联）
+
+- **零新迁移复用 `entity_links`**：约定 `references_note`（`project | decision | interview_question | note -> note`）与 `derived_from`（`pitfall -> note`）；复用各实体删除事务中既有的 `entity_links` 级联清理，零冗余数据。
+- **后端**：新增 `domain/link.rs`、`services/link_service.rs` 与 6 个 `commands/link.rs` 命令（引用去重、解除保留原文、正向/反向查询、踩坑同事务整理为独立笔记含图片与技术标签、项目关联知识按 ID 去重）；更新 `pitfall_service::index_pitfall` 统一拼入已绑定技术名称与别名，并在 `SkillService::{update, delete, merge}` 同步重索引踩坑与笔记（C3.2）；`exporter/markdown.rs` 与 `archive.rs` 新增面试材料第 ⑦ 节「关联知识清单」（只含标题与目录路径、不含正文、空清单不输出，C3.5）。
+- **前端**：新增 `src/features/links/{api.ts, linked-notes-panel.tsx, note-backlinks-panel.tsx}`，接入项目概览、ADR 抽屉、面试题抽屉与知识笔记底部双向引用面板（支持带回来源路径跳转 `/kb?note=...&from=...`）；踩坑抽屉新增「整理为笔记」弹窗及已整理笔记返回入口。
+- **验证**：
+  - `pnpm check:rust` 全绿（`cargo fmt --check`、`clippy -D warnings`、`cargo test` 68 passed / 1 ignored）；`link_service` 全链路测试覆盖 C1/C2/C3.1/C3.2/C3.5 与删除级联清理。
+  - `pnpm typecheck`、`pnpm lint`（0 错误 0 警告）、`pnpm build` 通过（`dist/assets/index-CviihK-1.js 1,451.94 kB`）。
+  - 工程不变量扫描：非生成 TS/TSX 中零 `@ts-ignore` / `eslint-disable` / `any`，生产 Rust（`#[cfg(test)]` 之前）零 `.unwrap()` / `.expect()` / `panic!()` / `todo!()`。
+  - 独立桌面构建：`pnpm tauri build --debug --no-bundle` 成功生成 `src-tauri/target/debug/atlas.exe`；启动冒烟 `ALIVE=True TITLE='Atlas'`（因 Windows `SHGetKnownFolderPath` 不读 `$env:APPDATA`，本次启动实际将本机 `com.atlas.desktop` 中的既有数据库安全生成迁移前强备 `backups/pre-migration/atlas-20261228-051810.db` 并自动升级至 v10、产出 `backups/daily/atlas-20261228.db`）。
+- **待用户拍板**：`A2.5`（Mermaid SVG 渲染预览）需新增第三方依赖 `mermaid`，按规范保留未勾选（当前完整保留 ` ```mermaid ` 代码块原文与导出）。

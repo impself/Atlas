@@ -8,6 +8,7 @@ use crate::domain::{
     decision::{Decision, DecisionStatus},
     harvest::{Harvest, HarvestKind},
     interview::{InterviewQuestion, MasteryStatus},
+    link::LinkedNoteRef,
     pitfall::{Pitfall, PitfallSeverity, PitfallStatus},
     project::{Project, ProjectSkillBadge},
 };
@@ -30,6 +31,7 @@ pub struct ProjectExportBundle {
     pub decisions: Vec<Decision>,
     pub harvests: Vec<Harvest>,
     pub questions: Vec<InterviewQuestion>,
+    pub linked_notes: Vec<LinkedNoteRef>,
 }
 
 /// 渲染导出结果（预览与落盘共用）。
@@ -355,6 +357,15 @@ fn render_interview(bundle: &ProjectExportBundle) -> String {
         }
     }
 
+    // ⑦ 关联知识清单（仅输出笔记标题与目录路径，不包含正文；按 ID 已去重）
+    if !bundle.linked_notes.is_empty() {
+        out.push_str("## 关联知识清单\n\n");
+        for note in &bundle.linked_notes {
+            out.push_str(&format!("- **{}**（{}）\n", note.title, note.folder_path));
+        }
+        out.push('\n');
+    }
+
     // ⑧ 项目简历描述
     push_h2(&mut out, "项目简历描述", &p.resume_md);
 
@@ -478,6 +489,7 @@ mod tests {
         decision::{Decision, DecisionStatus},
         harvest::{Harvest, HarvestKind},
         interview::{InterviewQuestion, MasteryStatus},
+        link::LinkedNoteRef,
         pitfall::{Pitfall, PitfallSeverity, PitfallStatus},
         project::{Project, ProjectKind, ProjectSkillBadge, ProjectStatus},
     };
@@ -616,6 +628,12 @@ mod tests {
                 created_at: String::new(),
                 updated_at: String::new(),
             }],
+            linked_notes: vec![LinkedNoteRef {
+                note_id: "n1".into(),
+                title: "SQLite WAL 原理".into(),
+                folder_path: "存储 / 数据库".into(),
+                is_favorite: false,
+            }],
         };
 
         let archive = render_project_markdown(&bundle, ExportMode::Archive);
@@ -638,6 +656,12 @@ mod tests {
         assert!(interview.markdown.contains("WAL 损坏"));
         assert!(interview.markdown.contains("恢复单测通过"));
         assert!(interview.markdown.contains("为何使用 WAL 模式？"));
+        assert!(interview.markdown.contains("## 关联知识清单"));
+        assert!(
+            interview
+                .markdown
+                .contains("- **SQLite WAL 原理**（存储 / 数据库）")
+        );
         assert!(!interview.markdown.contains("普通样式小问题"));
         assert!(!interview.markdown.contains("普通复盘"));
     }

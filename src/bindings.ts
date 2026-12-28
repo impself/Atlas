@@ -59,6 +59,12 @@ export const commands = {
 	importKbMarkdownDir: (dirPath: string, targetFolderId: string | null, options?: InvokeOptions) => typedError<KbImportResult, AppError>(__TAURI_INVOKE("import_kb_markdown_dir", { dirPath, targetFolderId }, options)),
 	exportKbNoteMarkdown: (noteId: string, destPath: string, includeAssets: boolean, options?: InvokeOptions) => typedError<KbExportResult, AppError>(__TAURI_INVOKE("export_kb_note_markdown", { noteId, destPath, includeAssets }, options)),
 	exportKbFolderMarkdown: (folderId: string | null, destDir: string, options?: InvokeOptions) => typedError<KbExportResult, AppError>(__TAURI_INVOKE("export_kb_folder_markdown", { folderId, destDir }, options)),
+	addNoteReference: (sourceType: NoteLinkSourceType, sourceId: string, noteId: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("add_note_reference", { sourceType, sourceId, noteId }, options)),
+	removeNoteReference: (sourceType: NoteLinkSourceType, sourceId: string, noteId: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("remove_note_reference", { sourceType, sourceId, noteId }, options)),
+	listReferencedNotes: (sourceType: NoteLinkSourceType, sourceId: string, options?: InvokeOptions) => typedError<LinkedNoteRef[], AppError>(__TAURI_INVOKE("list_referenced_notes", { sourceType, sourceId }, options)),
+	getNoteBacklinks: (noteId: string, options?: InvokeOptions) => typedError<NoteBacklinks, AppError>(__TAURI_INVOKE("get_note_backlinks", { noteId }, options)),
+	extractNoteFromPitfall: (pitfallId: string, targetFolderId: string | null, customTitle: string | null, options?: InvokeOptions) => typedError<KbNote, AppError>(__TAURI_INVOKE("extract_note_from_pitfall", { pitfallId, targetFolderId, customTitle }, options)),
+	listDerivedNotesFromPitfall: (pitfallId: string, options?: InvokeOptions) => typedError<LinkedNoteRef[], AppError>(__TAURI_INVOKE("list_derived_notes_from_pitfall", { pitfallId }, options)),
 	searchGlobal: (query: string, limit: number | null, options?: InvokeOptions) => typedError<SearchHit[], AppError>(__TAURI_INVOKE("search_global", { query, limit }, options)),
 	rebuildSearchIndex: (options?: InvokeOptions) => typedError<RebuildIndexResult, AppError>(__TAURI_INVOKE("rebuild_search_index", undefined, options)),
 	saveImageAsset: (bytes: number[], extHint: string | null, options?: InvokeOptions) => typedError<string, AppError>(__TAURI_INVOKE("save_image_asset", { bytes, extHint }, options)),
@@ -131,6 +137,15 @@ export type AppError =
 { code: "db"; message: string } | 
 /**  未归入以上类别的内部错误。 */
 { code: "internal"; message: string };
+
+/**  反向引用中的一条来源记录（项目 / 决策 / 面试题 / 来源踩坑 / 相关笔记）。 */
+export type BacklinkItem = {
+	entity_id: string,
+	title: string,
+	project_id?: string | null,
+	project_name?: string | null,
+	folder_path?: string | null,
+};
 
 /**  供设置页展示的快照条目。 */
 export type BackupSnapshotInfo = {
@@ -369,8 +384,32 @@ export type KbNoteFilter = {
 /**  笔记列表排序方式。 */
 export type KbNoteSort = "updated_desc" | "accessed_desc";
 
+/**  被某个实体引用的笔记摘要（用于列表展示与面试导出第 ⑦ 节）。 */
+export type LinkedNoteRef = {
+	note_id: string,
+	title: string,
+	folder_path: string,
+	is_favorite: boolean,
+};
+
 /**  掌握情况。 */
 export type MasteryStatus = "todo" | "review" | "mastered";
+
+/**  某篇笔记的完整双向引用视图。 */
+export type NoteBacklinks = {
+	projects: BacklinkItem[],
+	decisions: BacklinkItem[],
+	interview_questions: BacklinkItem[],
+	/**  通过「从踩坑整理为笔记」创建的原始踩坑记录。 */
+	source_pitfalls: BacklinkItem[],
+	/**  引用了本笔记的其他笔记。 */
+	referenced_by_notes: BacklinkItem[],
+	/**  本笔记主动引用的其他笔记。 */
+	references_notes: LinkedNoteRef[],
+};
+
+/**  可主动引用知识笔记的来源实体类型。 */
+export type NoteLinkSourceType = "project" | "decision" | "interview_question" | "note";
 
 /**  未被任何 Markdown 字段引用的孤儿图片信息。 */
 export type OrphanAsset = {

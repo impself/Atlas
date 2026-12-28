@@ -691,6 +691,17 @@ pub(crate) fn index_all_notes(tx: &Transaction<'_>) -> AppResult<u32> {
     Ok(total)
 }
 
+/// 按 ID 在当前事务内重新索引单篇笔记（供技能删除与 `LinkService` 复用）。
+pub(crate) fn reindex_note_by_id(tx: &Transaction<'_>, note_id: &str) -> AppResult<()> {
+    let mut stmt = tx.prepare(&format!(
+        "SELECT {NOTE_COLUMNS} FROM kb_notes WHERE id = ?1"
+    ))?;
+    if let Some(note) = stmt.query_map(params![note_id], row_to_note)?.next() {
+        index_note_in_tx(tx, &note?)?;
+    }
+    Ok(())
+}
+
 /// 当技能名称或别名更新/合并时，在同一事务内重建所有关联笔记的 FTS 文档（保证 `pg 连接池` 始终一致）。
 pub(crate) fn reindex_notes_for_skill(tx: &Transaction<'_>, skill_id: &str) -> AppResult<()> {
     let mut stmt = tx.prepare(

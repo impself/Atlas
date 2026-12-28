@@ -22,6 +22,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ProjectDecisionsTab } from "@/features/decisions/project-decisions-tab";
 import { ProjectHarvestsTab } from "@/features/harvests/project-harvests-tab";
 import { ProjectInterviewTab } from "@/features/interviews/project-interview-tab";
+import { LinkedNotesPanel } from "@/features/links/linked-notes-panel";
 import { ProjectPitfallsTab } from "@/features/pitfalls/project-pitfalls-tab";
 import { useAutoSave } from "@/hooks/use-auto-save";
 import { callIpc, toIpcError } from "@/lib/ipc";
@@ -437,6 +438,12 @@ export function ProjectHubPage() {
               compact
             />
           </section>
+
+          <LinkedNotesPanel
+            sourceType="project"
+            sourceId={projectId}
+            returnPath={`/projects/${projectId}`}
+          />
         </TabsContent>
 
         <TabsContent value="decisions" className="flex flex-col gap-5 pt-2">

@@ -3,6 +3,7 @@ import { ArrowRight, CheckCircle2, Play, Plus, RotateCcw, Star, Trash2, X } from
 import type { InterviewQuestion, MasteryStatus } from "@/bindings";
 import { MarkdownEditor } from "@/components/editor/markdown-editor";
 import { SaveIndicator } from "@/components/save-indicator";
+import { LinkedNotesPanel } from "@/features/links/linked-notes-panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -607,6 +608,12 @@ export function ProjectInterviewTab({
                     compact
                   />
                 </section>
+
+                <LinkedNotesPanel
+                  sourceType="interview_question"
+                  sourceId={activeQuestion.id}
+                  returnPath={`/projects/${projectId}?tab=interview&drawer=${activeQuestion.id}`}
+                />
               </div>
 
               <div className="flex items-center justify-between border-t px-5 py-3">

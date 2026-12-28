@@ -28,6 +28,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { NoteBacklinksPanel } from "@/features/links/note-backlinks-panel";
 import { useSkills } from "@/features/skills/api";
 import { useAutoSave } from "@/hooks/use-auto-save";
 import { toIpcError } from "@/lib/ipc";
@@ -631,6 +632,8 @@ export function KnowledgeBasePage() {
                 className="min-h-0 flex-1"
               />
             </div>
+
+            <NoteBacklinksPanel noteId={activeNote.id} />
           </>
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center text-muted-foreground">

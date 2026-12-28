@@ -6,6 +6,7 @@ pub mod event;
 pub mod harvest;
 pub mod interview;
 pub mod kb;
+pub mod link;
 pub mod pitfall;
 pub mod project;
 pub mod skill;

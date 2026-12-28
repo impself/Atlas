@@ -4,6 +4,7 @@ import { ArrowRight, Plus, Sparkles, Trash2 } from "lucide-react";
 import type { Decision, DecisionStatus } from "@/bindings";
 import { MarkdownEditor } from "@/components/editor/markdown-editor";
 import { SaveIndicator } from "@/components/save-indicator";
+import { LinkedNotesPanel } from "@/features/links/linked-notes-panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -352,6 +353,12 @@ export function ProjectDecisionsTab({ projectId, initialDrawerId }: ProjectDecis
                     compact
                   />
                 </section>
+
+                <LinkedNotesPanel
+                  sourceType="decision"
+                  sourceId={activeDecision.id}
+                  returnPath={`/projects/${projectId}?tab=decisions&drawer=${activeDecision.id}`}
+                />
               </div>
 
               <div className="flex items-center justify-between border-t px-5 py-3">

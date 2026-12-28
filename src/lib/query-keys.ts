@@ -39,6 +39,13 @@ export const queryKeys = {
     notes: (filter: unknown) => ["kb", "notes", filter] as const,
     detail: (id: string) => ["kb", "detail", id] as const,
   },
+  links: {
+    all: ["links"] as const,
+    referenced: (sourceType: string, sourceId: string) =>
+      ["links", "referenced", sourceType, sourceId] as const,
+    backlinks: (noteId: string) => ["links", "backlinks", noteId] as const,
+    derivedFromPitfall: (pitfallId: string) => ["links", "derived", pitfallId] as const,
+  },
   search: {
     query: (q: string) => ["search", q] as const,
   },

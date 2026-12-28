@@ -10,6 +10,7 @@ pub mod decision_service;
 pub mod harvest_service;
 pub mod interview_service;
 pub mod kb_service;
+pub mod link_service;
 pub mod pitfall_service;
 pub mod project_service;
 pub mod search_indexer;

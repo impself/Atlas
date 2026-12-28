@@ -25,6 +25,7 @@ use crate::services::{
     decision_service::DecisionService,
     harvest_service::HarvestService,
     interview_service::InterviewService,
+    link_service::LinkService,
     pitfall_service::PitfallService,
     project_service::ProjectService,
 };
@@ -54,6 +55,7 @@ pub struct ExportService {
     decisions: std::sync::Arc<DecisionService>,
     harvests: std::sync::Arc<HarvestService>,
     interviews: std::sync::Arc<InterviewService>,
+    links: std::sync::Arc<LinkService>,
 }
 
 impl ExportService {
@@ -64,6 +66,7 @@ impl ExportService {
         decisions: std::sync::Arc<DecisionService>,
         harvests: std::sync::Arc<HarvestService>,
         interviews: std::sync::Arc<InterviewService>,
+        links: std::sync::Arc<LinkService>,
     ) -> Self {
         Self {
             db,
@@ -72,6 +75,7 @@ impl ExportService {
             decisions,
             harvests,
             interviews,
+            links,
         }
     }
 
@@ -343,6 +347,7 @@ impl ExportService {
             project_id: project_id.to_owned(),
             ..Default::default()
         })?;
+        let linked_notes = self.links.list_project_linked_notes_dedup(project_id)?;
         Ok(ProjectExportBundle {
             project: card.project,
             skills: card.skills,
@@ -350,6 +355,7 @@ impl ExportService {
             decisions,
             harvests,
             questions,
+            linked_notes,
         })
     }
 }
@@ -531,8 +537,8 @@ mod tests {
     use crate::services::{
         asset_service::AssetService, decision_service::DecisionService,
         harvest_service::HarvestService, interview_service::InterviewService,
-        kb_service::KbService, pitfall_service::PitfallService, project_service::ProjectService,
-        skill_service::SkillService,
+        kb_service::KbService, link_service::LinkService, pitfall_service::PitfallService,
+        project_service::ProjectService, skill_service::SkillService,
     };
 
     const PNG_BYTES: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 7, 7, 7];
@@ -559,6 +565,7 @@ mod tests {
         let decisions = Arc::new(DecisionService::new(db.clone(), events.clone()));
         let harvests = Arc::new(HarvestService::new(db.clone(), events.clone()));
         let interviews = Arc::new(InterviewService::new(db.clone(), events.clone()));
+        let links = Arc::new(LinkService::new(db.clone(), events.clone()));
         let skills = SkillService::new(db.clone(), events.clone());
         let kb = KbService::new(db.clone(), events);
         let assets = AssetService::new(db.clone());
@@ -569,6 +576,7 @@ mod tests {
             Arc::clone(&decisions),
             Arc::clone(&harvests),
             Arc::clone(&interviews),
+            Arc::clone(&links),
         );
 
         let img_rel = assets.save_image(PNG_BYTES, None).expect("save img");
@@ -731,6 +739,7 @@ mod tests {
         drop(assets);
         drop(kb);
         drop(skills);
+        drop(links);
         drop(interviews);
         drop(harvests);
         drop(decisions);

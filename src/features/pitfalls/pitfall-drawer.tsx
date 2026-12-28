@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ChevronDown, ChevronRight, ExternalLink, Sparkles, Star, Trash2 } from "lucide-react";
+import { BookOpen, ChevronDown, ChevronRight, ExternalLink, Sparkles, Star, Trash2 } from "lucide-react";
 import type { Pitfall, PitfallSeverity, PitfallStatus } from "@/bindings";
 import { MarkdownEditor } from "@/components/editor/markdown-editor";
 import { SaveIndicator } from "@/components/save-indicator";
@@ -23,6 +23,11 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { useKbFolders } from "@/features/kb/api";
+import {
+  useDerivedNotesFromPitfall,
+  useExtractNoteFromPitfall,
+} from "@/features/links/api";
 import { useProjects } from "@/features/projects/api";
 import { useSkills } from "@/features/skills/api";
 import { useAutoSave } from "@/hooks/use-auto-save";
@@ -90,6 +95,9 @@ export function PitfallDrawer({
   const pitfall = detail.data ?? null;
   const skills = useSkills();
   const projects = useProjects();
+  const kbFolders = useKbFolders();
+  const derivedNotes = useDerivedNotesFromPitfall(pitfallId ?? "");
+  const extractNote = useExtractNoteFromPitfall();
   const updatePitfall = useUpdatePitfall();
   const deletePitfall = useDeletePitfall();
   const extractStar = useExtractStarFromPitfall();
@@ -102,6 +110,9 @@ export function PitfallDrawer({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [starDialogOpen, setStarDialogOpen] = useState(false);
   const [starTargetProject, setStarTargetProject] = useState("");
+  const [noteDialogOpen, setNoteDialogOpen] = useState(false);
+  const [noteTargetFolder, setNoteTargetFolder] = useState("");
+  const [noteCustomTitle, setNoteCustomTitle] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
 
   const onSave = useCallback(
@@ -190,6 +201,29 @@ export function PitfallDrawer({
       setStarDialogOpen(false);
       onOpenChange(false);
       navigate(`/projects/${harvest.project_id}?tab=harvests&drawer=${harvest.id}`);
+    } catch (err: unknown) {
+      setActionError(toIpcError(err).message);
+    }
+  };
+
+  const handleExtractNote = async () => {
+    if (!pitfall) {
+      return;
+    }
+    try {
+      setActionError(null);
+      await autoSave.flushNow();
+      const created = await extractNote.mutateAsync({
+        pitfallId: pitfall.id,
+        targetFolderId: noteTargetFolder || null,
+        customTitle: noteCustomTitle.trim() || null,
+      });
+      setNoteDialogOpen(false);
+      onOpenChange(false);
+      const returnPath = pitfall.project_id
+        ? `/projects/${pitfall.project_id}?tab=pitfalls&drawer=${pitfall.id}`
+        : `/pitfalls?drawer=${pitfall.id}`;
+      navigate(`/kb?note=${created.id}&from=${encodeURIComponent(returnPath)}`);
     } catch (err: unknown) {
       setActionError(toIpcError(err).message);
     }
@@ -462,6 +496,36 @@ export function PitfallDrawer({
                   )}
                 </section>
 
+                {(derivedNotes.data?.length ?? 0) > 0 && (
+                  <section className="flex flex-col gap-1.5 rounded-lg border bg-muted/20 p-3">
+                    <span className="text-xs font-medium text-muted-foreground">
+                      已整理为知识笔记（保留来源）
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {derivedNotes.data?.map((n) => (
+                        <button
+                          key={n.note_id}
+                          type="button"
+                          onClick={() => {
+                            onOpenChange(false);
+                            const returnPath = pitfall.project_id
+                              ? `/projects/${pitfall.project_id}?tab=pitfalls&drawer=${pitfall.id}`
+                              : `/pitfalls?drawer=${pitfall.id}`;
+                            navigate(`/kb?note=${n.note_id}&from=${encodeURIComponent(returnPath)}`);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md border bg-background px-2 py-1 text-xs hover:border-primary"
+                        >
+                          <BookOpen className="size-3 text-muted-foreground" />
+                          <span>{n.title}</span>
+                          <span className="text-[10px] text-muted-foreground">
+                            （{n.folder_path}）
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
                 {actionError !== null && (
                   <p role="alert" className="text-xs text-destructive">
                     {actionError}
@@ -469,7 +533,7 @@ export function PitfallDrawer({
                 )}
               </div>
 
-              <div className="flex items-center justify-between border-t px-5 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3">
                 <Button
                   type="button"
                   variant="destructive"
@@ -479,21 +543,36 @@ export function PitfallDrawer({
                   <Trash2 className="size-3.5" />
                   删除
                 </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={extractStar.isPending}
-                  onClick={() => {
-                    if (draft.project_id === "") {
-                      setStarDialogOpen(true);
-                    } else {
-                      void handleExtractStar(draft.project_id);
-                    }
-                  }}
-                >
-                  <Sparkles className="size-3.5" />
-                  提炼为 STAR 收获
-                </Button>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setNoteCustomTitle(draft.title);
+                      setNoteTargetFolder("");
+                      setNoteDialogOpen(true);
+                    }}
+                  >
+                    <BookOpen className="size-3.5" />
+                    整理为笔记
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={extractStar.isPending}
+                    onClick={() => {
+                      if (draft.project_id === "") {
+                        setStarDialogOpen(true);
+                      } else {
+                        void handleExtractStar(draft.project_id);
+                      }
+                    }}
+                  >
+                    <Sparkles className="size-3.5" />
+                    提炼为 STAR 收获
+                  </Button>
+                </div>
               </div>
             </>
           ) : (
@@ -547,6 +626,54 @@ export function PitfallDrawer({
               onClick={() => void handleExtractStar(starTargetProject)}
             >
               生成并跳转
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={noteDialogOpen} onOpenChange={setNoteDialogOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>从踩坑整理为独立笔记</DialogTitle>
+          </DialogHeader>
+          <p className="text-xs text-muted-foreground">
+            将在同一事务内复制现象、排查、根因、解法、验证、图片引用与技术标签到新笔记，保留来源关系；之后两边可独立编辑。
+          </p>
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-col gap-1">
+              <Label>笔记标题</Label>
+              <Input
+                value={noteCustomTitle}
+                onChange={(e) => setNoteCustomTitle(e.target.value)}
+                placeholder="输入笔记标题…"
+                className="h-8 text-xs"
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <Label>存放目录</Label>
+              <select
+                className={SELECT_CLASS}
+                value={noteTargetFolder}
+                onChange={(e) => setNoteTargetFolder(e.target.value)}
+              >
+                <option value="">根目录</option>
+                {kbFolders.data?.map((folder) => (
+                  <option key={folder.id} value={folder.id}>
+                    {folder.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setNoteDialogOpen(false)}>
+              取消
+            </Button>
+            <Button
+              disabled={noteCustomTitle.trim() === "" || extractNote.isPending}
+              onClick={() => void handleExtractNote()}
+            >
+              创建并打开笔记
             </Button>
           </DialogFooter>
         </DialogContent>

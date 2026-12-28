@@ -351,7 +351,7 @@ impl PitfallService {
 }
 
 pub(crate) fn index_pitfall(tx: &Transaction<'_>, pitfall: &Pitfall) -> AppResult<()> {
-    let body = [
+    let mut parts: Vec<String> = [
         pitfall.symptom_md.as_str(),
         pitfall.investigation_md.as_str(),
         pitfall.root_cause_md.as_str(),
@@ -361,8 +361,26 @@ pub(crate) fn index_pitfall(tx: &Transaction<'_>, pitfall: &Pitfall) -> AppResul
     ]
     .into_iter()
     .filter(|s| !s.is_empty())
-    .collect::<Vec<_>>()
-    .join("\n");
+    .map(str::to_owned)
+    .collect();
+
+    // 拼入绑定技术的名称与别名，确保 `pg 连接池` 可命中仅通过标签关联 PostgreSQL 的踩坑
+    let mut skill_stmt = tx.prepare(
+        "SELECT s.name, s.aliases_json
+         FROM pitfall_skills fs
+         JOIN skills s ON s.id = fs.skill_id
+         WHERE fs.pitfall_id = ?1",
+    )?;
+    let rows = skill_stmt.query_map(params![&pitfall.id], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    for row in rows {
+        let (name, aliases_json) = row?;
+        parts.push(name);
+        parts.extend(crate::services::skill_service::parse_aliases(&aliases_json));
+    }
+
+    let body = parts.join("\n");
     SearchIndexer::upsert(
         tx,
         SearchDoc {
@@ -373,6 +391,36 @@ pub(crate) fn index_pitfall(tx: &Transaction<'_>, pitfall: &Pitfall) -> AppResul
             body: &body,
         },
     )
+}
+
+/// 当技能名称或别名更新/合并时，在同一事务内重建所有关联踩坑的 FTS 文档。
+pub(crate) fn reindex_pitfalls_for_skill(tx: &Transaction<'_>, skill_id: &str) -> AppResult<()> {
+    let mut stmt = tx.prepare(
+        "SELECT f.id, f.project_id, p.name AS project_name, f.title, f.status, f.severity,
+                f.symptom_md, f.investigation_md, f.root_cause_md, f.solution_md,
+                f.verification_md, f.is_interview_focus, f.reference_url, f.resolved_at,
+                f.created_at, f.updated_at
+         FROM pitfalls f
+         LEFT JOIN projects p ON p.id = f.project_id
+         JOIN pitfall_skills fs ON fs.pitfall_id = f.id
+         WHERE fs.skill_id = ?1",
+    )?;
+    let pitfalls = stmt
+        .query_map(params![skill_id], row_to_pitfall)?
+        .collect::<Result<Vec<_>, _>>()?;
+    for pitfall in &pitfalls {
+        index_pitfall(tx, pitfall)?;
+    }
+    Ok(())
+}
+
+/// 按 ID 在当前事务内重新索引单条踩坑（供技能删除后同步清理旧别名）。
+pub(crate) fn reindex_pitfall_by_id(tx: &Transaction<'_>, pitfall_id: &str) -> AppResult<()> {
+    let mut stmt = tx.prepare(&format!("{SELECT_SQL} WHERE f.id = ?1"))?;
+    if let Some(pitfall) = stmt.query_map(params![pitfall_id], row_to_pitfall)?.next() {
+        index_pitfall(tx, &pitfall?)?;
+    }
+    Ok(())
 }
 
 fn replace_pitfall_skills(

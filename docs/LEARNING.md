@@ -715,3 +715,11 @@ SQLite 的 `ORDER BY` 在 `LIMIT` 之前执行。准确标题和更新时间参�
 - **先读判别条件，再 move 字段**：在 `update_note` 中，如果先把 `input.title` / `input.folder_id` 移进局部变量，再写 `input.title.is_some()`，编译器会报 `E0382`（借用了已被部分移动的值）。提前计算 `let content_touched = ...` 既消除错误，也明确表达“仅改收藏不刷新 `updated_at`”的业务不变量。
 - **两个相同写法闭包类型不同**：在 `match folder_id` 的两条分支里分别写 `|r| r.get::<_, String>(0)` 会报 `E0308`——Rust 中每个闭包字面量都有唯一匿名类型。在各分支内直接 `.collect::<Result<Vec<String>, _>>()?` 把结果统一成 `Vec<String>` 即可。
 - **多语句 SQL 必须用 `execute_batch`**：`conn.execute(...)` 仅接受单条 SQL 语句，单测批量插入测试数据时用 `conn.execute_batch(...)` 避免 `MultipleStatement`。
+
+### 6.13 ⭐ 单一索引规则与零迁移多态互联 — 阶段 C
+
+对应代码：`src-tauri/src/services/link_service.rs`、`src-tauri/src/services/pitfall_service.rs`、`src-tauri/src/exporter/markdown.rs`
+
+- **复用 `entity_links` 避免 Schema 膨胀**：通过 `(source_type, source_id, target_type, target_id, relation_type)` 表达引用与来源，并用 `JOIN` 在查询期实时读取最新标题和目录路径，笔记改名、移动、删除后无需同步回写任何冗余文本。
+- **把关联数据查询收进索引函数本身**：`index_pitfall` 内部直接查 `pitfall_skills JOIN skills`，保证新建、编辑、技能更新/合并/删除及 `SearchService::rebuild_index` 全量重建永远共用同一套别名规则。
+- **BTreeMap 稳定去重排序**：面试材料第 ⑦ 节用 `HashSet` 按 `note_id` 去重，再用 `BTreeMap<(folder_path, title, note_id), LinkedNoteRef>` 保证导出顺序稳定确定，避免不同查询计划导致 diff 抖动。

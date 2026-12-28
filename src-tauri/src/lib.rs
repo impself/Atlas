@@ -13,7 +13,7 @@ use crate::{
     services::{
         asset_service::AssetService, backup_service::BackupService,
         decision_service::DecisionService, harvest_service::HarvestService,
-        interview_service::InterviewService, kb_service::KbService,
+        interview_service::InterviewService, kb_service::KbService, link_service::LinkService,
         pitfall_service::PitfallService, project_service::ProjectService,
         search_service::SearchService, skill_service::SkillService,
     },
@@ -28,6 +28,7 @@ pub struct AppState {
     pub harvests: Arc<HarvestService>,
     pub interviews: Arc<InterviewService>,
     pub kb: Arc<KbService>,
+    pub links: Arc<LinkService>,
     pub search: SearchService,
     pub assets: AssetService,
     pub backups: BackupService,
@@ -46,7 +47,8 @@ impl AppState {
         let decisions = Arc::new(DecisionService::new(db.clone(), events.clone()));
         let harvests = Arc::new(HarvestService::new(db.clone(), events.clone()));
         let interviews = Arc::new(InterviewService::new(db.clone(), events.clone()));
-        let kb = Arc::new(KbService::new(db.clone(), events));
+        let kb = Arc::new(KbService::new(db.clone(), events.clone()));
+        let links = Arc::new(LinkService::new(db.clone(), events));
         let search = SearchService::new(db.clone());
         let assets = AssetService::new(db.clone());
         let backups = BackupService::new(db.clone());
@@ -57,6 +59,7 @@ impl AppState {
             Arc::clone(&decisions),
             Arc::clone(&harvests),
             Arc::clone(&interviews),
+            Arc::clone(&links),
         );
 
         Ok(Self {
@@ -67,6 +70,7 @@ impl AppState {
             harvests,
             interviews,
             kb,
+            links,
             search,
             assets,
             backups,
@@ -143,6 +147,13 @@ fn ipc_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::kb::import_kb_markdown_dir,
             commands::kb::export_kb_note_markdown,
             commands::kb::export_kb_folder_markdown,
+            // Cross-entity Links (Stage C)
+            commands::link::add_note_reference,
+            commands::link::remove_note_reference,
+            commands::link::list_referenced_notes,
+            commands::link::get_note_backlinks,
+            commands::link::extract_note_from_pitfall,
+            commands::link::list_derived_notes_from_pitfall,
             // Search
             commands::search::search_global,
             commands::search::rebuild_search_index,
