@@ -39,6 +39,13 @@ export const queryKeys = {
     notes: (filter: unknown) => ["kb", "notes", filter] as const,
     detail: (id: string) => ["kb", "detail", id] as const,
   },
+  prompts: {
+    all: ["prompts"] as const,
+    categories: () => ["prompts", "categories"] as const,
+    list: (filter: unknown) => ["prompts", "list", filter] as const,
+    detail: (id: string) => ["prompts", "detail", id] as const,
+    tags: () => ["prompts", "tags"] as const,
+  },
   links: {
     all: ["links"] as const,
     referenced: (sourceType: string, sourceId: string) =>

@@ -1,5 +1,6 @@
 //! 领域层：与框架和存储无关的核心模型、错误与事件。
 
+pub mod ai;
 pub mod decision;
 pub mod error;
 pub mod event;
@@ -9,6 +10,8 @@ pub mod kb;
 pub mod link;
 pub mod pitfall;
 pub mod project;
+pub mod project_import;
+pub mod prompt;
 pub mod skill;
 
 /// 当前 UTC 日期（`YYYY-MM-DD`），用于 ADR 默认决策日期。

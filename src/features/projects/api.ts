@@ -3,9 +3,11 @@ import {
   commands,
   type CreateProjectInput,
   type ExportMode,
+  type ImportProjectFromFolderInput,
   type Project,
   type ProjectCard,
   type ProjectFilter,
+  type ProjectFolderScan,
   type UpdateProjectInput,
 } from "@/bindings";
 import { callIpc } from "@/lib/ipc";
@@ -25,6 +27,14 @@ export function getProject(id: string): Promise<ProjectCard> {
 
 export function createProject(input: CreateProjectInput): Promise<Project> {
   return callIpc(() => commands.createProject(input));
+}
+
+export function scanProjectFolder(dirPath: string): Promise<ProjectFolderScan> {
+  return callIpc(() => commands.scanProjectFolder(dirPath));
+}
+
+export function importProjectFromFolder(input: ImportProjectFromFolderInput): Promise<Project> {
+  return callIpc(() => commands.importProjectFromFolder(input));
 }
 
 export function updateProject(id: string, input: UpdateProjectInput): Promise<Project> {
@@ -75,6 +85,17 @@ export function useCreateProject() {
   return useMutation({
     mutationFn: createProject,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.projects.all }),
+  });
+}
+
+export function useImportProjectFromFolder() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: importProjectFromFolder,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.skills.all });
+    },
   });
 }
 

@@ -322,3 +322,29 @@
 
 - **依赖引入（经用户明确许可）**：安装 `mermaid@13.0.0`，通过动态 `import("mermaid")` 按需懒加载，不增加首屏体积。
 - **实现**：新增 [mermaid-preview.tsx](../src/components/editor/mermaid-preview.tsx)（`securityLevel: "strict"`、`suppressErrorRendering: true`，配合 `DOMParser` SVG 根校验与 `<script>`/`on*`/`javascript:` 清洗，支持 `MutationObserver` 自动跟随明暗主题重绘与语法错误优雅回退）；更新 [code-block-view.tsx](../src/components/editor/code-block-view.tsx) 支持「预览图表 / 隐藏预览」切换，数据库与导出始终保留原始 ` ```mermaid ` 代码块真源。
+
+## 2026-12-28 — 新建项目：从本地文件夹只读解析导入
+
+- **后端**：新增 [project_import.rs](../src-tauri/src/domain/project_import.rs) 与 [project_import_service.rs](../src-tauri/src/services/project_import_service.rs)，在 [commands/project.rs](../src-tauri/src/commands/project.rs) 暴露 `scan_project_folder` 与 `import_project_from_folder`（零新第三方依赖）。
+  - 自动只读提取 `README.md` 标题/简介/概览、`arch.md`/`ARCHITECTURE.md` 架构正文、`.git/config` 远程地址、`git log` 起止日期、关键文档索引（`detected_docs`），以及最多 2 层常见构建清单（`go.mod` / `Cargo.toml` / `package.json` / `pyproject.toml` / `requirements.txt` / `Dockerfile` / `.github/workflows`）识别的技术栈候选与来源路径。
+  - 硬性跳过 `.env`、`.env.*`、`.pem`、`.key` 与 `node_modules`/`target`/`.git`/`openCode` 等目录；确认导入时复用 `ProjectService` 与 `SkillService::create_and_bind_to_project`（按名称/别名去重并回填合理分类），并明确列出需用户补充/后续可供 AI 自动分析的字段清单。
+- **前端**：新增 [import-folder-dialog.tsx](../src/features/projects/import-folder-dialog.tsx)，在 [project-list-page.tsx](../src/features/projects/project-list-page.tsx) 顶部操作栏及「完整新建」弹窗接入「导入文件夹」入口，支持预览编辑、勾选技术栈与开关正文预填，创建后直达项目工作台。
+- **验证**：`pnpm check:rust`（`cargo fmt --check`、`clippy -D warnings`、`cargo test` 含夹具与 `D:\desktop\jobs\projects\yuanjian` 真实仓库只读解析单测全部通过）、`pnpm typecheck`、`pnpm lint`（0 错误 0 警告）、`pnpm build` 通过（`dist/assets/index-C2Smm9t7.js 1,643.26 kB`）。
+
+## 2026-12-28 — AI 辅助分析层接入（OpenAI 兼容 + 5 大高价值场景）
+
+- **依赖引入**：`src-tauri/Cargo.toml` 新增 `ureq = { version = "3.6", default-features = false, features = ["native-tls", "json", "gzip", "win-system-proxy"] }`（Windows 走系统 SChannel TLS 与系统代理，避开 aws-lc-rs 编译复杂度；前端严格 CSP 不直接外发请求）。
+- **后端**：新增 [ai.rs](../src-tauri/src/domain/ai.rs)、[ai_service.rs](../src-tauri/src/services/ai_service.rs)、[commands/ai.rs](../src-tauri/src/commands/ai.rs)（`async fn` + `spawn_blocking` 脱离 UI 线程）。
+  - **密钥安全隔离**：API Key 仅存 `$APPDATA/ai-config.json`（不入 `atlas.db` 或 `.zip` 归档），支持 `ATLAS_AI_API_KEY` / `OPENAI_API_KEY` 环境变量；返回前端仅含脱敏掩码。
+  - **反幻觉约束**：统一系统 Prompt 强制仅基于客观材料作答、严禁编造数字/成果，缺失信息标 `[待补充]`，所有结果均为待人工确认草稿。
+  - **5 大能力**：① 项目深度分析（含可选读取本地仓库文档，跳过 `.env`/密钥）；② 踩坑复盘与追问提炼；③ 亮点单条简历描述多角度润色；④ 面试回答点评与深挖追问；⑤ 知识库长文摘要、自测题与已有技术词典标签推荐。
+- **前端**：新增 `src/features/ai/{api.ts, ai-settings-card.tsx, ai-project-dialog.tsx, ai-assist-triggers.tsx}`，接入设置页（含 DeepSeek / OpenAI / Ollama 本地 / SiliconFlow 快捷预设与连通性测试）、项目概览页、踩坑抽屉（可一键加入项目面试题库）、亮点抽屉、面试题抽屉与知识库笔记（可一键绑定推荐标签与追加摘要）。
+- **验证**：`pnpm check:rust` 退出码 `0`（`cargo fmt --check`、`clippy -D warnings`、`cargo test` **72 passed; 0 failed; 1 ignored**，含 `ai_service` 脱敏/保秘/JSON 围栏剥离测试与 `yuanjian` 只读扫描测试）。
+
+## 2026-12-28 — 原生融入「提示词管理」（`/prompts`）与 `prompt-vault` 数据无损搬迁
+
+- **迁移（`011`–`012`，`LATEST = 12`）**：新增 [011_prompt_categories.sql](../src-tauri/src/db/migrations/011_prompt_categories.sql) 与 [012_prompts.sql](../src-tauri/src/db/migrations/012_prompts.sql)（主键 UUIDv7、UTC RFC3339、`tags_json` 带 `json_valid` 校验、`category_id` 使用 `ON DELETE SET NULL` 确保删除分类时保留提示词并归入未分类）。
+- **后端**：新增 [prompt.rs](../src-tauri/src/domain/prompt.rs)、[prompt_service.rs](../src-tauri/src/services/prompt_service.rs)、[commands/prompt.rs](../src-tauri/src/commands/prompt.rs)；支持多级分类防环移动与子分类上移、提示词 CRUD、收藏/置顶与原子使用计数（不改 `updated_at`）、克隆副本、标签统计、只读幂等导入 `promptvault.db`；接入 `SearchIndexer`/`SearchService`（`EntityType::Prompt`）与 `archive.rs` 全量 JSON 导出；[ai_service.rs](../src-tauri/src/services/ai_service.rs) 新增 `optimize_prompt`（保留 `{{变量}}` 占位符）。
+- **前端**：侧栏在「知识库」与「全局踩坑库」之间新增一级导航「提示词管理」（`/prompts`，支持 `Ctrl/Cmd + N`）；新增 `src/features/prompts/{api.ts, variables.ts, prompt-category-tree.tsx, prompts-page.tsx}`（智能视图、多级分类拖放、多标签 chips、纯文本编辑器接入 `useAutoSave` + `useCloseGuard`、`{{变量}}` 自动识别与填参实时预览复制、AI 优化对比替换、原生 `promptvault.db` 幂等导入按钮）；`CommandPalette` 支持 `prompt` 瞬搜直达。
+- **真实数据搬迁**：先由新版 `atlas.exe` 自动安全升级本机 `atlas.db` 至 `user_version = 12` 并生成手动保护快照 `backups/manual/atlas-pre-prompt-import-20261228-073555.db`，再只读搬迁 `D:\desktop\xd\prompt-tools\data\promptvault.db`：**8 个多级分类、61 条提示词、12 条收藏、4 条未分类、61 条 `search_fts` 索引**，`PRAGMA integrity_check = ok`，原数据库 `SRC_UNTOUCHED = True`。
+- **验证**：`pnpm check:rust` 退出码 `0`（`cargo fmt --check`、`clippy -D warnings`、`cargo test` **75 passed; 0 failed; 1 ignored**）；`pnpm typecheck`、`pnpm lint`（0 错误 0 警告）、`pnpm build` 通过（`dist/assets/index-qREB8PAq.js 1,691.17 kB`）；`atlas.exe` 调试包启动冒烟 `ALIVE=True TITLE='Atlas'`。

@@ -20,6 +20,8 @@ pub fn all() -> Migrations<'static> {
         M::up(include_str!("migrations/008_kb_folders.sql")),
         M::up(include_str!("migrations/009_kb_notes.sql")),
         M::up(include_str!("migrations/010_kb_note_skills.sql")),
+        M::up(include_str!("migrations/011_prompt_categories.sql")),
+        M::up(include_str!("migrations/012_prompts.sql")),
     ])
 }
 
@@ -30,7 +32,7 @@ mod tests {
     use rusqlite_migration::SchemaVersion;
 
     /// 当前最新迁移的版本号，每新增一个迁移脚本就 +1。
-    const LATEST: usize = 10;
+    const LATEST: usize = 12;
 
     /// 每个测试独享一个内存库。
     /// rusqlite 内置的 SQLite 在编译期已默认开启外键（`SQLITE_DEFAULT_FOREIGN_KEYS=1`），
@@ -171,6 +173,40 @@ mod tests {
         // 删除项目不得影响独立笔记
         exec(&conn, "DELETE FROM projects WHERE id = 'p1'").expect("delete project");
         assert_eq!(count(&conn, "kb_notes"), 2);
+    }
+
+    #[test]
+    fn migrations_011_to_012_preserve_prompts_when_category_deleted() {
+        let mut conn = Connection::open_in_memory().expect("open");
+        conn.pragma_update(None, "foreign_keys", "ON")
+            .expect("foreign keys");
+        all().to_version(&mut conn, 10).expect("apply v10");
+        all().to_latest(&mut conn).expect("upgrade to v12");
+
+        conn.execute_batch(
+            "INSERT INTO prompt_categories (id, name) VALUES ('c1', '编程');
+             INSERT INTO prompts (id, category_id, title, content, tags_json)
+             VALUES ('pr1', 'c1', '代码审查', '审查 {{代码}}', '[\"review\"]');",
+        )
+        .expect("seed prompt");
+
+        let bad_json = exec(
+            &conn,
+            "INSERT INTO prompts (id, title, tags_json) VALUES ('pr2', '坏标签', 'not-json')",
+        )
+        .expect_err("invalid tags_json must fail");
+        assert!(is_constraint_violation(&bad_json));
+
+        // 删除分类时提示词必须保留并归入未分类（category_id IS NULL）
+        exec(&conn, "DELETE FROM prompt_categories WHERE id = 'c1'").expect("delete cat");
+        let cat: Option<String> = conn
+            .query_row(
+                "SELECT category_id FROM prompts WHERE id = 'pr1'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("query prompt");
+        assert_eq!(cat, None);
     }
 
     #[test]

@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import {
   Bug,
   FolderKanban,
+  FolderSearch,
   GitBranch,
   LayoutGrid,
   List,
@@ -30,6 +31,7 @@ import { useSkills } from "@/features/skills/api";
 import { toIpcError } from "@/lib/ipc";
 import { formatShortDate, SELECT_CLASS } from "@/lib/labels";
 import { useCreateProject, useProjectCards, useUpdateProject } from "./api";
+import { ImportFolderDialog } from "./import-folder-dialog";
 import { PROJECT_KIND_LABELS, PROJECT_STATUS_LABELS } from "./project-labels";
 
 type ViewMode = "grid" | "list";
@@ -43,6 +45,7 @@ export function ProjectListPage() {
   const [sort, setSort] = useState<ProjectSort>("updated_desc");
   const [quickName, setQuickName] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   const [newName, setNewName] = useState("");
@@ -141,6 +144,10 @@ export function ProjectListPage() {
               );
             })}
           </div>
+          <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
+            <FolderSearch className="size-4" />
+            导入文件夹
+          </Button>
           <Button size="sm" data-quick-create onClick={() => setDialogOpen(true)}>
             <Plus className="size-4" />
             完整新建
@@ -467,17 +474,33 @@ export function ProjectListPage() {
                 </select>
               </div>
             </div>
-            <DialogFooter className="pt-2">
-              <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>
-                取消
+            <DialogFooter className="pt-2 sm:justify-between">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setDialogOpen(false);
+                  setImportOpen(true);
+                }}
+              >
+                <FolderSearch className="size-3.5" />
+                改为导入文件夹
               </Button>
-              <Button type="submit" disabled={createProject.isPending || newName.trim() === ""}>
-                创建项目
-              </Button>
+              <div className="flex gap-2">
+                <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>
+                  取消
+                </Button>
+                <Button type="submit" disabled={createProject.isPending || newName.trim() === ""}>
+                  创建项目
+                </Button>
+              </div>
             </DialogFooter>
           </form>
         </DialogContent>
       </Dialog>
+
+      <ImportFolderDialog open={importOpen} onOpenChange={setImportOpen} />
     </div>
   );
 }

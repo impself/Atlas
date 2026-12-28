@@ -723,3 +723,25 @@ SQLite 的 `ORDER BY` 在 `LIMIT` 之前执行。准确标题和更新时间参�
 - **复用 `entity_links` 避免 Schema 膨胀**：通过 `(source_type, source_id, target_type, target_id, relation_type)` 表达引用与来源，并用 `JOIN` 在查询期实时读取最新标题和目录路径，笔记改名、移动、删除后无需同步回写任何冗余文本。
 - **把关联数据查询收进索引函数本身**：`index_pitfall` 内部直接查 `pitfall_skills JOIN skills`，保证新建、编辑、技能更新/合并/删除及 `SearchService::rebuild_index` 全量重建永远共用同一套别名规则。
 - **BTreeMap 稳定去重排序**：面试材料第 ⑦ 节用 `HashSet` 按 `note_id` 去重，再用 `BTreeMap<(folder_path, title, note_id), LinkedNoteRef>` 保证导出顺序稳定确定，避免不同查询计划导致 diff 抖动。
+
+### 6.14 ⭐ 确定性只读扫描与 `DoubleEndedIterator::next_back` — 文件夹导入
+
+对应代码：`src-tauri/src/services/project_import_service.rs`
+
+- **先做零 LLM 确定性解析，再为 AI 留接口**：通过文件清单与 `.git/config` 提取客观事实，并把 `detected_docs`（相对路径 + 大小）结构化返回。未来接入 AI 自动分析时，直接订阅 `DomainEvent::ProjectCreated` 并按清单读取文档即可生成 30 秒/3 分钟介绍草稿，无需重写扫描层。
+- **双向迭代器的性能细节**：`text.lines()` 返回双向迭代器，取最后一行日期时用 `.next_back()` 是 O(1) 从末尾读，避免 `.last()` 从头遍历全部提交记录（`clippy::double-ended-iterator-last`）。
+
+### 6.15 ⭐ 异步阻塞任务卸载与凭据脱敏边界 — AI 接入
+
+对应代码：`src-tauri/src/commands/ai.rs`、`src-tauri/src/services/ai_service.rs`
+
+- **`async fn` + `spawn_blocking`**：同步 HTTP 库（`ureq`）调用耗时数秒到数十秒，如果放在普通同步 Tauri Command 里直接执行会卡死对应调度线程；使用 `tauri::async_runtime::spawn_blocking` 把阻塞网络 IO 卸载到专用线程池，保持 UI 交互与动画丝滑。
+- **把敏感信息拦在 DTO 边界之外**：`StoredAiConfig` 只留在后端服务内部，对外只暴露 `AiConfigView`（仅含 `has_api_key` 与 `api_key_masked`），从类型层面杜绝 API Key 被误回传至 WebView 或日志。
+- **Windows GNU 下的 TLS 选型**：`ureq` 默认 `rustls` 会引入 `aws-lc-rs`（依赖 CMake/NASM）；显式启用 `native-tls` 复用系统 SChannel，`win-system-proxy` 自动兼容系统代理，编译稳定且零外部工具链负担。
+
+### 6.16 ⭐ 外键 `ON DELETE SET NULL` 与两阶段树形导入 — 提示词管理
+
+对应代码：`src-tauri/src/db/migrations/012_prompts.sql`、`src-tauri/src/services/prompt_service.rs`
+
+- **删除策略随业务语义选择**：知识库目录使用 `ON DELETE RESTRICT`（防止误删非空资料夹）；提示词分类按需求使用 `ON DELETE SET NULL`（删除分类时自动保留全部提示词并归入「未分类」，并在服务层先把子分类 `parent_id` 上移至原父级避免断链）。
+- **两阶段导入规避父子顺序依赖**：导入外部多级分类时，如果子分类排在父分类前面直接插入会触发外键约束报错；先按 `parent_id = NULL` 插入所有节点，再统一回填 `parent_id`，彻底免疫乱序数据并保持 100% 幂等。

@@ -6,6 +6,7 @@ import {
   Bug,
   FolderKanban,
   Layers,
+  MessageSquareText,
   PanelLeft,
   Pin,
   Search,
@@ -22,6 +23,7 @@ import { useCloseGuard } from "./close-guard";
 const NAV_ITEMS = [
   { to: "/projects", label: "项目档案", icon: FolderKanban },
   { to: "/kb", label: "知识库", icon: BookOpen },
+  { to: "/prompts", label: "提示词管理", icon: MessageSquareText },
   { to: "/pitfalls", label: "全局踩坑库", icon: Bug },
   { to: "/skills", label: "技术栈词典", icon: Layers },
 ] as const;

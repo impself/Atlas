@@ -40,4 +40,6 @@ sha2 = "0.11"
 hex = "0.4"
 # 默认特性会拉进 zstd/bzip2/lzma 等重型压缩，备份归档只需 deflate（纯 Rust）
 zip = { version = "9", default-features = false, features = ["deflate"] }
+# AI OpenAI 兼容端点客户端：关闭默认 rustls（避开 Windows MinGW aws-lc-rs），改用系统 native-tls 与代理
+ureq = { version = "3.6", default-features = false, features = ["native-tls", "json", "gzip", "win-system-proxy"] }
 thiserror = "2"

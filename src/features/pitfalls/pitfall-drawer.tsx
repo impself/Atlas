@@ -24,6 +24,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { PitfallAiButton } from "@/features/ai/ai-assist-triggers";
 import { useKbFolders } from "@/features/kb/api";
 import {
   useDerivedNotesFromPitfall,
@@ -552,7 +553,8 @@ export function PitfallDrawer({
                   <Trash2 className="size-3.5" />
                   删除
                 </Button>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <PitfallAiButton pitfallId={pitfall.id} projectId={draft.project_id || null} />
                   <Button
                     type="button"
                     variant="outline"

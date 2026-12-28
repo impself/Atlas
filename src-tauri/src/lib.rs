@@ -11,24 +11,26 @@ use tauri::Manager;
 use crate::{
     exporter::archive::ExportService,
     services::{
-        asset_service::AssetService, backup_service::BackupService,
+        ai_service::AiService, asset_service::AssetService, backup_service::BackupService,
         decision_service::DecisionService, harvest_service::HarvestService,
         interview_service::InterviewService, kb_service::KbService, link_service::LinkService,
         pitfall_service::PitfallService, project_service::ProjectService,
-        search_service::SearchService, skill_service::SkillService,
+        prompt_service::PromptService, search_service::SearchService, skill_service::SkillService,
     },
 };
 
 /// Tauri 全局共享状态，Command 通过 `State<'_, AppState>` 访问。
 pub struct AppState {
     pub projects: Arc<ProjectService>,
-    pub skills: SkillService,
+    pub skills: Arc<SkillService>,
     pub pitfalls: Arc<PitfallService>,
     pub decisions: Arc<DecisionService>,
     pub harvests: Arc<HarvestService>,
     pub interviews: Arc<InterviewService>,
     pub kb: Arc<KbService>,
+    pub prompts: Arc<PromptService>,
     pub links: Arc<LinkService>,
+    pub ai: Arc<AiService>,
     pub search: SearchService,
     pub assets: AssetService,
     pub backups: BackupService,
@@ -42,13 +44,15 @@ impl AppState {
         let events = domain::event::EventBus::new();
 
         let projects = Arc::new(ProjectService::new(db.clone(), events.clone()));
-        let skills = SkillService::new(db.clone(), events.clone());
+        let skills = Arc::new(SkillService::new(db.clone(), events.clone()));
         let pitfalls = Arc::new(PitfallService::new(db.clone(), events.clone()));
         let decisions = Arc::new(DecisionService::new(db.clone(), events.clone()));
         let harvests = Arc::new(HarvestService::new(db.clone(), events.clone()));
         let interviews = Arc::new(InterviewService::new(db.clone(), events.clone()));
         let kb = Arc::new(KbService::new(db.clone(), events.clone()));
+        let prompts = Arc::new(PromptService::new(db.clone(), events.clone()));
         let links = Arc::new(LinkService::new(db.clone(), events));
+        let ai = Arc::new(AiService::new(data_dir, db.clone()));
         let search = SearchService::new(db.clone());
         let assets = AssetService::new(db.clone());
         let backups = BackupService::new(db.clone());
@@ -70,7 +74,9 @@ impl AppState {
             harvests,
             interviews,
             kb,
+            prompts,
             links,
+            ai,
             search,
             assets,
             backups,
@@ -89,6 +95,8 @@ fn ipc_builder() -> tauri_specta::Builder<tauri::Wry> {
         .commands(tauri_specta::collect_commands![
             // Projects
             commands::project::create_project,
+            commands::project::scan_project_folder,
+            commands::project::import_project_from_folder,
             commands::project::get_project,
             commands::project::list_projects,
             commands::project::list_project_cards,
@@ -147,6 +155,20 @@ fn ipc_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::kb::import_kb_markdown_dir,
             commands::kb::export_kb_note_markdown,
             commands::kb::export_kb_folder_markdown,
+            // Prompts
+            commands::prompt::create_prompt_category,
+            commands::prompt::list_prompt_categories,
+            commands::prompt::update_prompt_category,
+            commands::prompt::delete_prompt_category,
+            commands::prompt::create_prompt,
+            commands::prompt::get_prompt,
+            commands::prompt::list_prompts,
+            commands::prompt::list_prompt_tag_stats,
+            commands::prompt::update_prompt,
+            commands::prompt::record_prompt_used,
+            commands::prompt::duplicate_prompt,
+            commands::prompt::delete_prompt,
+            commands::prompt::import_prompt_vault_db,
             // Cross-entity Links (Stage C)
             commands::link::add_note_reference,
             commands::link::remove_note_reference,
@@ -154,6 +176,16 @@ fn ipc_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::link::get_note_backlinks,
             commands::link::extract_note_from_pitfall,
             commands::link::list_derived_notes_from_pitfall,
+            // AI Assistant
+            commands::ai::get_ai_config,
+            commands::ai::save_ai_config,
+            commands::ai::test_ai_connection,
+            commands::ai::ai_analyze_project,
+            commands::ai::ai_analyze_pitfall,
+            commands::ai::ai_polish_harvest,
+            commands::ai::ai_review_interview_answer,
+            commands::ai::ai_analyze_note,
+            commands::ai::ai_optimize_prompt,
             // Search
             commands::search::search_global,
             commands::search::rebuild_search_index,

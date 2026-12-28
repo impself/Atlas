@@ -29,6 +29,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { trackSpotlightPointer } from "@/components/ui/spotlight-card";
+import { NoteAiButton } from "@/features/ai/ai-assist-triggers";
 import { NoteBacklinksPanel } from "@/features/links/note-backlinks-panel";
 import { useSkills } from "@/features/skills/api";
 import { useAutoSave } from "@/hooks/use-auto-save";
@@ -551,6 +552,19 @@ export function KnowledgeBasePage() {
                   )}
                 />
               </Button>
+              <NoteAiButton
+                noteId={activeNote.id}
+                onAppendSummary={(block) =>
+                  patch({
+                    content_md: draft.content_md.trim()
+                      ? `${draft.content_md.trim()}\n\n${block}\n`
+                      : `${block}\n`,
+                  })
+                }
+                onApplySkillIds={(ids) =>
+                  patch({ skill_ids: Array.from(new Set([...draft.skill_ids, ...ids])) })
+                }
+              />
               <Button
                 type="button"
                 variant="outline"

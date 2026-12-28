@@ -4,6 +4,7 @@ use rusqlite::{ErrorCode, types::Type};
 
 use crate::domain::error::AppError;
 
+pub mod ai_service;
 pub mod asset_service;
 pub mod backup_service;
 pub mod decision_service;
@@ -12,7 +13,9 @@ pub mod interview_service;
 pub mod kb_service;
 pub mod link_service;
 pub mod pitfall_service;
+pub mod project_import_service;
 pub mod project_service;
+pub mod prompt_service;
 pub mod search_indexer;
 pub mod search_service;
 pub mod skill_service;

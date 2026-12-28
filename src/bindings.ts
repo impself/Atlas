@@ -7,6 +7,8 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 /** Commands */
 export const commands = {
 	createProject: (input: CreateProjectInput, options?: InvokeOptions) => typedError<Project, AppError>(__TAURI_INVOKE("create_project", { input }, options)),
+	scanProjectFolder: (dirPath: string, options?: InvokeOptions) => typedError<ProjectFolderScan, AppError>(__TAURI_INVOKE("scan_project_folder", { dirPath }, options)),
+	importProjectFromFolder: (input: ImportProjectFromFolderInput, options?: InvokeOptions) => typedError<Project, AppError>(__TAURI_INVOKE("import_project_from_folder", { input }, options)),
 	getProject: (id: string, options?: InvokeOptions) => typedError<ProjectCard, AppError>(__TAURI_INVOKE("get_project", { id }, options)),
 	listProjects: (options?: InvokeOptions) => typedError<Project[], AppError>(__TAURI_INVOKE("list_projects", undefined, options)),
 	listProjectCards: (filter: ProjectFilter, options?: InvokeOptions) => typedError<ProjectCard[], AppError>(__TAURI_INVOKE("list_project_cards", { filter }, options)),
@@ -59,12 +61,34 @@ export const commands = {
 	importKbMarkdownDir: (dirPath: string, targetFolderId: string | null, options?: InvokeOptions) => typedError<KbImportResult, AppError>(__TAURI_INVOKE("import_kb_markdown_dir", { dirPath, targetFolderId }, options)),
 	exportKbNoteMarkdown: (noteId: string, destPath: string, includeAssets: boolean, options?: InvokeOptions) => typedError<KbExportResult, AppError>(__TAURI_INVOKE("export_kb_note_markdown", { noteId, destPath, includeAssets }, options)),
 	exportKbFolderMarkdown: (folderId: string | null, destDir: string, options?: InvokeOptions) => typedError<KbExportResult, AppError>(__TAURI_INVOKE("export_kb_folder_markdown", { folderId, destDir }, options)),
+	createPromptCategory: (input: CreatePromptCategoryInput, options?: InvokeOptions) => typedError<PromptCategory, AppError>(__TAURI_INVOKE("create_prompt_category", { input }, options)),
+	listPromptCategories: (options?: InvokeOptions) => typedError<PromptCategory[], AppError>(__TAURI_INVOKE("list_prompt_categories", undefined, options)),
+	updatePromptCategory: (id: string, input: UpdatePromptCategoryInput, options?: InvokeOptions) => typedError<PromptCategory, AppError>(__TAURI_INVOKE("update_prompt_category", { id, input }, options)),
+	deletePromptCategory: (id: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("delete_prompt_category", { id }, options)),
+	createPrompt: (input: CreatePromptInput, options?: InvokeOptions) => typedError<Prompt, AppError>(__TAURI_INVOKE("create_prompt", { input }, options)),
+	getPrompt: (id: string, options?: InvokeOptions) => typedError<Prompt, AppError>(__TAURI_INVOKE("get_prompt", { id }, options)),
+	listPrompts: (filter: PromptFilter, options?: InvokeOptions) => typedError<Prompt[], AppError>(__TAURI_INVOKE("list_prompts", { filter }, options)),
+	listPromptTagStats: (options?: InvokeOptions) => typedError<PromptTagStat[], AppError>(__TAURI_INVOKE("list_prompt_tag_stats", undefined, options)),
+	updatePrompt: (id: string, input: UpdatePromptInput, options?: InvokeOptions) => typedError<Prompt, AppError>(__TAURI_INVOKE("update_prompt", { id, input }, options)),
+	recordPromptUsed: (id: string, options?: InvokeOptions) => typedError<Prompt, AppError>(__TAURI_INVOKE("record_prompt_used", { id }, options)),
+	duplicatePrompt: (id: string, options?: InvokeOptions) => typedError<Prompt, AppError>(__TAURI_INVOKE("duplicate_prompt", { id }, options)),
+	deletePrompt: (id: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("delete_prompt", { id }, options)),
+	importPromptVaultDb: (dbPath: string, options?: InvokeOptions) => typedError<PromptImportResult, AppError>(__TAURI_INVOKE("import_prompt_vault_db", { dbPath }, options)),
 	addNoteReference: (sourceType: NoteLinkSourceType, sourceId: string, noteId: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("add_note_reference", { sourceType, sourceId, noteId }, options)),
 	removeNoteReference: (sourceType: NoteLinkSourceType, sourceId: string, noteId: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("remove_note_reference", { sourceType, sourceId, noteId }, options)),
 	listReferencedNotes: (sourceType: NoteLinkSourceType, sourceId: string, options?: InvokeOptions) => typedError<LinkedNoteRef[], AppError>(__TAURI_INVOKE("list_referenced_notes", { sourceType, sourceId }, options)),
 	getNoteBacklinks: (noteId: string, options?: InvokeOptions) => typedError<NoteBacklinks, AppError>(__TAURI_INVOKE("get_note_backlinks", { noteId }, options)),
 	extractNoteFromPitfall: (pitfallId: string, targetFolderId: string | null, customTitle: string | null, options?: InvokeOptions) => typedError<KbNote, AppError>(__TAURI_INVOKE("extract_note_from_pitfall", { pitfallId, targetFolderId, customTitle }, options)),
 	listDerivedNotesFromPitfall: (pitfallId: string, options?: InvokeOptions) => typedError<LinkedNoteRef[], AppError>(__TAURI_INVOKE("list_derived_notes_from_pitfall", { pitfallId }, options)),
+	getAiConfig: (options?: InvokeOptions) => __TAURI_INVOKE<AiConfigView>("get_ai_config", undefined, options),
+	saveAiConfig: (input: SaveAiConfigInput, options?: InvokeOptions) => typedError<AiConfigView, AppError>(__TAURI_INVOKE("save_ai_config", { input }, options)),
+	testAiConnection: (options?: InvokeOptions) => typedError<AiTestResult, AppError>(__TAURI_INVOKE("test_ai_connection", undefined, options)),
+	aiAnalyzeProject: (projectId: string, includeLocalDocs: boolean, options?: InvokeOptions) => typedError<AiProjectAnalysis, AppError>(__TAURI_INVOKE("ai_analyze_project", { projectId, includeLocalDocs }, options)),
+	aiAnalyzePitfall: (pitfallId: string, options?: InvokeOptions) => typedError<AiPitfallAnalysis, AppError>(__TAURI_INVOKE("ai_analyze_pitfall", { pitfallId }, options)),
+	aiPolishHarvest: (harvestId: string, options?: InvokeOptions) => typedError<AiHarvestPolish, AppError>(__TAURI_INVOKE("ai_polish_harvest", { harvestId }, options)),
+	aiReviewInterviewAnswer: (questionId: string, options?: InvokeOptions) => typedError<AiInterviewReview, AppError>(__TAURI_INVOKE("ai_review_interview_answer", { questionId }, options)),
+	aiAnalyzeNote: (noteId: string, options?: InvokeOptions) => typedError<AiNoteAnalysis, AppError>(__TAURI_INVOKE("ai_analyze_note", { noteId }, options)),
+	aiOptimizePrompt: (promptId: string, options?: InvokeOptions) => typedError<AiPromptOptimize, AppError>(__TAURI_INVOKE("ai_optimize_prompt", { promptId }, options)),
 	searchGlobal: (query: string, limit: number | null, options?: InvokeOptions) => typedError<SearchHit[], AppError>(__TAURI_INVOKE("search_global", { query, limit }, options)),
 	rebuildSearchIndex: (options?: InvokeOptions) => typedError<RebuildIndexResult, AppError>(__TAURI_INVOKE("rebuild_search_index", undefined, options)),
 	saveImageAsset: (bytes: number[], extHint: string | null, options?: InvokeOptions) => typedError<string, AppError>(__TAURI_INVOKE("save_image_asset", { bytes, extHint }, options)),
@@ -120,6 +144,86 @@ export const tauriEvents = {
 };
 
 /* Types */
+/**  返回给前端的脱敏配置视图。 */
+export type AiConfigView = {
+	base_url: string,
+	model: string,
+	timeout_secs: number,
+	has_api_key: boolean,
+	api_key_masked: string,
+	/**  `true` 表示当前生效的密钥来自环境变量 `ATLAS_AI_API_KEY` 或 `OPENAI_API_KEY`。 */
+	key_from_env: boolean,
+	ready: boolean,
+};
+
+/**  ③ 项目亮点简历表述润色结果。 */
+export type AiHarvestPolish = {
+	candidates?: AiResumeCandidate[],
+	missing_evidence?: string[],
+};
+
+/**  ④ 面试回答点评结果。 */
+export type AiInterviewReview = {
+	verdict: string,
+	strengths?: string[],
+	gaps?: string[],
+	improved_outline_md: string,
+	follow_ups?: string[],
+};
+
+/**  ⑤ 知识库长文整理与标签推荐结果。 */
+export type AiNoteAnalysis = {
+	summary_md: string,
+	self_test_questions?: string[],
+	suggested_skill_ids?: string[],
+	suggested_skill_names?: string[],
+};
+
+/**  ② 踩坑复盘与面试追问提炼结果。 */
+export type AiPitfallAnalysis = {
+	summary_points?: string[],
+	suggested_questions?: AiSuggestedQuestion[],
+};
+
+/**  ① 项目深度分析草稿（基于项目已有材料与可选的本地仓库文档，严格禁止编造指标）。 */
+export type AiProjectAnalysis = {
+	responsibilities_md: string,
+	intro_short_md: string,
+	intro_long_md: string,
+	resume_md: string,
+	notes?: string[],
+	/**  本次实际发送给模型的上下文字符数（向用户透明披露）。 */
+	context_chars?: number,
+	used_docs?: string[],
+};
+
+/**  ⑥ 提示词优化建议结果（预览对比后由用户决定是否采纳）。 */
+export type AiPromptOptimize = {
+	optimized_content: string,
+	improvements?: string[],
+	detected_variables?: string[],
+};
+
+/**  ③ 项目亮点单条简历描述候选。 */
+export type AiResumeCandidate = {
+	focus: string,
+	line: string,
+};
+
+/**  踩坑复盘生成的候选面试追问。 */
+export type AiSuggestedQuestion = {
+	question: string,
+	category: string,
+	answer_outline_md: string,
+};
+
+/**  连通性测试结果。 */
+export type AiTestResult = {
+	model: string,
+	latency_ms: number,
+	reply_preview: string,
+};
+
 /**
  *  带 `code` 判别标签的错误枚举。
  * 
@@ -233,6 +337,20 @@ export type CreateProjectInput = {
 	pinned?: boolean,
 };
 
+export type CreatePromptCategoryInput = {
+	parent_id?: string | null,
+	name: string,
+};
+
+export type CreatePromptInput = {
+	category_id?: string | null,
+	title: string,
+	content?: string,
+	tags?: string[],
+	is_favorite?: boolean,
+	is_pinned?: boolean,
+};
+
 /**  新建技能输入。 */
 export type CreateSkillInput = {
 	name: string,
@@ -262,8 +380,23 @@ export type Decision = {
 /**  决策状态。 */
 export type DecisionStatus = "proposed" | "accepted" | "superseded";
 
+/**  扫描到的关键项目文档索引（供预览及后续 AI 自动分析作为上下文清单）。 */
+export type DetectedDoc = {
+	/**  相对项目根目录的正斜杠路径。 */
+	rel_path: string,
+	size_bytes: number,
+};
+
+/**  自动识别到的技术栈候选（带识别来源，供用户确认勾选）。 */
+export type DetectedSkill = {
+	name: string,
+	category: SkillCategory,
+	/**  识别依据文件相对路径，例如 `go.mod` 或 `frontend/package.json`。 */
+	source_hint: string,
+};
+
 /**  可被检索的实体类型，取值与 `search_fts.entity_type` 一一对应。 */
-export type EntityType = "project" | "pitfall" | "decision" | "harvest" | "skill" | "interview_question" | "note";
+export type EntityType = "project" | "pitfall" | "decision" | "harvest" | "skill" | "interview_question" | "note" | "prompt";
 
 /**  导出模式。 */
 export type ExportMode = "archive" | "resume_star" | "interview";
@@ -303,6 +436,21 @@ export type HarvestSource = {
 	source_id: string,
 	title: string,
 	project_id?: string | null,
+};
+
+/**  确认从文件夹导入创建项目的输入。 */
+export type ImportProjectFromFolderInput = {
+	local_repo_path: string,
+	name: string,
+	summary?: string,
+	overview_md?: string,
+	architecture_md?: string,
+	status?: ProjectStatus | null,
+	kind?: ProjectKind | null,
+	repo_url?: string | null,
+	start_date?: string | null,
+	end_date?: string | null,
+	skills?: DetectedSkill[],
 };
 
 /**  归档导入结果。 */
@@ -513,6 +661,25 @@ export type ProjectFilter = {
 	sort?: ProjectSort | null,
 };
 
+/**  本地文件夹只读解析结果草稿（写入数据库前交由用户在弹窗中确认与补充）。 */
+export type ProjectFolderScan = {
+	local_repo_path: string,
+	name: string,
+	summary: string,
+	overview_md: string,
+	architecture_md: string,
+	architecture_source?: string | null,
+	repo_url?: string | null,
+	start_date?: string | null,
+	end_date?: string | null,
+	suggested_status: ProjectStatus,
+	suggested_kind: ProjectKind,
+	detected_skills: DetectedSkill[],
+	detected_docs: DetectedDoc[],
+	/**  需要用户手动补充（或后续 AI 辅助分析）的字段清单。 */
+	missing_fields: string[],
+};
+
 /**  项目定位。 */
 export type ProjectKind = "personal" | "work" | "opensource" | "learning";
 
@@ -532,6 +699,61 @@ export type ProjectSort = "updated_desc" | "created_desc";
 /**  项目状态。 */
 export type ProjectStatus = "idea" | "active" | "shipped" | "maintenance" | "archived";
 
+/**  提示词完整实体（纯文本正文，含分类展示路径与自由标签）。 */
+export type Prompt = {
+	id: string,
+	category_id?: string | null,
+	category_path: string,
+	title: string,
+	content: string,
+	tags: string[],
+	is_favorite: boolean,
+	is_pinned: boolean,
+	usage_count: number,
+	last_used_at?: string | null,
+	sort_order: number,
+	created_at: string,
+	updated_at: string,
+};
+
+/**  提示词多级分类。 */
+export type PromptCategory = {
+	id: string,
+	parent_id?: string | null,
+	name: string,
+	sort_order: number,
+	created_at: string,
+	updated_at: string,
+};
+
+/**  提示词筛选条件。 */
+export type PromptFilter = {
+	category_id?: string | null,
+	uncategorized_only?: boolean,
+	favorite_only?: boolean,
+	recent_used_only?: boolean,
+	tag?: string | null,
+	query?: string | null,
+	sort?: PromptSort | null,
+};
+
+/**  从 `prompt-vault` SQLite 数据库幂等导入的结果。 */
+export type PromptImportResult = {
+	imported_categories: number,
+	skipped_categories: number,
+	imported_prompts: number,
+	skipped_prompts: number,
+};
+
+/**  提示词列表排序方式。 */
+export type PromptSort = "updated_desc" | "last_used_desc" | "usage_desc";
+
+/**  标签计数汇总项。 */
+export type PromptTagStat = {
+	tag: string,
+	count: number,
+};
+
 /**  FTS 全量重建结果。 */
 export type RebuildIndexResult = {
 	indexed_count: number,
@@ -541,6 +763,15 @@ export type RebuildIndexResult = {
 export type RenderedMarkdown = {
 	markdown: string,
 	asset_refs: string[],
+};
+
+/**  更新 AI 配置输入（`api_key` 为 `None` 或空串时保留已有密钥；`clear_api_key: true` 显式清空）。 */
+export type SaveAiConfigInput = {
+	base_url: string,
+	model: string,
+	api_key?: string | null,
+	clear_api_key?: boolean,
+	timeout_secs?: number | null,
 };
 
 /**  单条全局搜索命中结果。 */
@@ -697,6 +928,23 @@ export type UpdateProjectInput = {
 	repo_url?: string | null,
 	local_repo_path?: string | null,
 	demo_url?: string | null,
+};
+
+/**  更新分类输入（`parent_id: Some("")` 表示移动到根级）。 */
+export type UpdatePromptCategoryInput = {
+	name?: string | null,
+	parent_id?: string | null,
+	sort_order?: number | null,
+};
+
+/**  更新提示词输入（`category_id: Some("")` 表示移动到未分类）。 */
+export type UpdatePromptInput = {
+	category_id?: string | null,
+	title?: string | null,
+	content?: string | null,
+	tags?: string[] | null,
+	is_favorite?: boolean | null,
+	is_pinned?: boolean | null,
 };
 
 /**  更新技能输入（`color: Some("")` 清空为 `NULL`）。 */

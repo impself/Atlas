@@ -15,6 +15,7 @@ import { commands, type BackupSnapshotInfo } from "@/bindings";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { AiSettingsCard } from "@/features/ai/ai-settings-card";
 import { callIpc, toIpcError } from "@/lib/ipc";
 import { formatBytes, formatShortDate } from "@/lib/labels";
 import { useUiStore, type ThemeMode } from "@/stores/ui";
@@ -207,6 +208,9 @@ export function SettingsPage() {
           ))}
         </div>
       </section>
+
+      {/* AI 助手 */}
+      <AiSettingsCard />
 
       {/* 数据目录与归档 */}
       <section className="flex flex-col gap-3 rounded-lg border bg-card p-4">

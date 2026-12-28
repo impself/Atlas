@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { ArrowRight, CheckCircle2, Play, Plus, RotateCcw, Star, Trash2, X } from "lucide-react";
 import type { InterviewQuestion, MasteryStatus } from "@/bindings";
 import { MarkdownEditor } from "@/components/editor/markdown-editor";
+import { InterviewAiButton } from "@/features/ai/ai-assist-triggers";
 import { SaveIndicator } from "@/components/save-indicator";
 import { LinkedNotesPanel } from "@/features/links/linked-notes-panel";
 import { Badge } from "@/components/ui/badge";
@@ -621,7 +622,16 @@ export function ProjectInterviewTab({
                   <Trash2 className="size-3.5" />
                   删除
                 </Button>
-                <span className="text-xs text-muted-foreground">修改会自动保存并同步索引</span>
+                <InterviewAiButton
+                  questionId={activeQuestion.id}
+                  onAppendFollowUps={(text) =>
+                    patch({
+                      follow_up_md: draft.follow_up_md.trim()
+                        ? `${draft.follow_up_md.trim()}\n\n${text}`
+                        : text,
+                    })
+                  }
+                />
               </div>
             </>
           ) : (

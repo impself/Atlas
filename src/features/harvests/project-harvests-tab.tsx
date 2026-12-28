@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { useNavigate } from "react-router-dom";
 import { ArrowUpRight, Check, Copy, Plus, Star, Trash2 } from "lucide-react";
 import type { Harvest, HarvestKind } from "@/bindings";
+import { HarvestAiButton } from "@/features/ai/ai-assist-triggers";
 import { MarkdownEditor } from "@/components/editor/markdown-editor";
 import { SaveIndicator } from "@/components/save-indicator";
 import { Badge } from "@/components/ui/badge";
@@ -357,20 +358,26 @@ export function ProjectHarvestsTab({ projectId, initialDrawerId }: ProjectHarves
                 <section className="flex flex-col gap-1">
                   <div className="flex items-center justify-between">
                     <Label htmlFor="harvest-resume-line">单条简历描述（独立复制，不改写概览整段文案）</Label>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="xs"
-                      disabled={draft.resume_line.trim() === ""}
-                      onClick={() => void copyResumeLine(activeHarvest.id, draft.resume_line)}
-                    >
-                      {copiedId === activeHarvest.id ? (
-                        <Check className="size-3" />
-                      ) : (
-                        <Copy className="size-3" />
-                      )}
-                      {copiedId === activeHarvest.id ? "已复制" : "复制"}
-                    </Button>
+                    <div className="flex items-center gap-1">
+                      <HarvestAiButton
+                        harvestId={activeHarvest.id}
+                        onPickLine={(line) => patch({ resume_line: line })}
+                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        disabled={draft.resume_line.trim() === ""}
+                        onClick={() => void copyResumeLine(activeHarvest.id, draft.resume_line)}
+                      >
+                        {copiedId === activeHarvest.id ? (
+                          <Check className="size-3" />
+                        ) : (
+                          <Copy className="size-3" />
+                        )}
+                        {copiedId === activeHarvest.id ? "已复制" : "复制"}
+                      </Button>
+                    </div>
                   </div>
                   <Textarea
                     id="harvest-resume-line"

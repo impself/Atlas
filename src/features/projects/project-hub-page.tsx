@@ -19,6 +19,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { AiProjectButton } from "@/features/ai/ai-project-dialog";
 import { ProjectDecisionsTab } from "@/features/decisions/project-decisions-tab";
 import { ProjectHarvestsTab } from "@/features/harvests/project-harvests-tab";
 import { ProjectInterviewTab } from "@/features/interviews/project-interview-tab";
@@ -245,6 +246,12 @@ export function ProjectHubPage() {
                 本地目录
               </Button>
             )}
+            <AiProjectButton
+              projectId={projectId}
+              projectName={draft.name}
+              hasLocalRepo={draft.local_repo_path.trim() !== ""}
+              onApply={(next) => patch(next)}
+            />
             <Button variant="outline" size="sm" onClick={() => setExportOpen(true)}>
               <Download className="size-3.5" />
               导出

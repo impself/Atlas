@@ -18,6 +18,7 @@ pub enum EntityType {
     Skill,
     InterviewQuestion,
     Note,
+    Prompt,
 }
 
 impl EntityType {
@@ -31,6 +32,7 @@ impl EntityType {
             Self::Skill => "skill",
             Self::InterviewQuestion => "interview_question",
             Self::Note => "note",
+            Self::Prompt => "prompt",
         }
     }
 }

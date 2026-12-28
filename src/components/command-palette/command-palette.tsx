@@ -9,6 +9,7 @@ import {
   HardDriveDownload,
   HelpCircle,
   Layers,
+  MessageSquareText,
   Moon,
   Plus,
   Search,
@@ -39,6 +40,8 @@ function EntityIcon({ type }: { type: EntityType }) {
       return <HelpCircle className="size-3.5 shrink-0 text-muted-foreground" />;
     case "note":
       return <BookOpen className="size-3.5 shrink-0 text-muted-foreground" />;
+    case "prompt":
+      return <MessageSquareText className="size-3.5 shrink-0 text-muted-foreground" />;
     case "skill":
       return <Layers className="size-3.5 shrink-0 text-muted-foreground" />;
   }
@@ -143,6 +146,9 @@ export function CommandPalette() {
         break;
       case "note":
         navigate(`/kb?note=${hit.entity_id}`);
+        break;
+      case "prompt":
+        navigate(`/prompts?prompt=${hit.entity_id}`);
         break;
       case "skill":
         navigate(`/skills?drawer=${hit.entity_id}`);

@@ -31,6 +31,12 @@ pub enum DomainEvent {
     KbNoteCreated { id: String },
     KbNoteUpdated { id: String },
     KbNoteDeleted { id: String },
+    PromptCategoryCreated { id: String },
+    PromptCategoryUpdated { id: String },
+    PromptCategoryDeleted { id: String },
+    PromptCreated { id: String },
+    PromptUpdated { id: String },
+    PromptDeleted { id: String },
 }
 
 type Subscriber = Arc<dyn Fn(&DomainEvent) + Send + Sync>;
@@ -107,6 +113,12 @@ mod tests {
                 | DomainEvent::KbNoteCreated { id }
                 | DomainEvent::KbNoteUpdated { id }
                 | DomainEvent::KbNoteDeleted { id }
+                | DomainEvent::PromptCategoryCreated { id }
+                | DomainEvent::PromptCategoryUpdated { id }
+                | DomainEvent::PromptCategoryDeleted { id }
+                | DomainEvent::PromptCreated { id }
+                | DomainEvent::PromptUpdated { id }
+                | DomainEvent::PromptDeleted { id }
                 | DomainEvent::SkillMerged { to_id: id, .. }) = event;
                 sink.lock().unwrap().push(id.clone());
             }

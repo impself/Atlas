@@ -321,6 +321,8 @@ impl ExportService {
                 "kb_folders": query_table_json(conn, "kb_folders")?,
                 "kb_notes": query_table_json(conn, "kb_notes")?,
                 "kb_note_skills": query_table_json(conn, "kb_note_skills")?,
+                "prompt_categories": query_table_json(conn, "prompt_categories")?,
+                "prompts": query_table_json(conn, "prompts")?,
                 "entity_links": query_table_json(conn, "entity_links")?,
             });
             serde_json::to_string_pretty(&dump)

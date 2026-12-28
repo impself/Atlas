@@ -70,6 +70,7 @@ export const ENTITY_TYPE_LABELS: Record<EntityType, string> = {
   skill: "技术栈",
   interview_question: "面试题",
   note: "知识笔记",
+  prompt: "提示词",
 };
 
 export const MASTERY_STATUS_LABELS: Record<MasteryStatus, string> = {
