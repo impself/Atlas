@@ -348,3 +348,32 @@
 - **前端**：侧栏在「知识库」与「全局踩坑库」之间新增一级导航「提示词管理」（`/prompts`，支持 `Ctrl/Cmd + N`）；新增 `src/features/prompts/{api.ts, variables.ts, prompt-category-tree.tsx, prompts-page.tsx}`（智能视图、多级分类拖放、多标签 chips、纯文本编辑器接入 `useAutoSave` + `useCloseGuard`、`{{变量}}` 自动识别与填参实时预览复制、AI 优化对比替换、原生 `promptvault.db` 幂等导入按钮）；`CommandPalette` 支持 `prompt` 瞬搜直达。
 - **真实数据搬迁**：先由新版 `atlas.exe` 自动安全升级本机 `atlas.db` 至 `user_version = 12` 并生成手动保护快照 `backups/manual/atlas-pre-prompt-import-20261228-073555.db`，再只读搬迁 `D:\desktop\xd\prompt-tools\data\promptvault.db`：**8 个多级分类、61 条提示词、12 条收藏、4 条未分类、61 条 `search_fts` 索引**，`PRAGMA integrity_check = ok`，原数据库 `SRC_UNTOUCHED = True`。
 - **验证**：`pnpm check:rust` 退出码 `0`（`cargo fmt --check`、`clippy -D warnings`、`cargo test` **75 passed; 0 failed; 1 ignored**）；`pnpm typecheck`、`pnpm lint`（0 错误 0 警告）、`pnpm build` 通过（`dist/assets/index-qREB8PAq.js 1,691.17 kB`）；`atlas.exe` 调试包启动冒烟 `ALIVE=True TITLE='Atlas'`。
+
+## 2026-12-28 — 全量缺陷审计修复与搜索索引 v2 重构（R1–R11）
+
+- **P1 丢数据 / 关窗死锁 / 导入校验（5/5）**：
+  1. `useDirtyStore` 新增 `errors`、`discard`、`discardProject`、`discardAll` 与 `registerPreFlush`；`useAutoSave` 新增 `cancel`、非 `not_found` 退避自动重试与跨记录错误状态持久化；`useCloseGuard` 对 `not_found` 提供确认丢弃出口（`capabilities/default.json` 最小补充 `dialog:allow-confirm`）；7 类编辑器删除成功后调用 `autoSave.cancel()`（删除项目同步 `discardProject`），`AppShell` 顶栏新增保存失败全局提示与重试条。
+  2. `useUpdatePitfall`、`useUpdateProject`、`useUpdateDecision`、`useUpdateHarvest`、`useUpdateInterviewQuestion`、`useUpdateSkill` 全部在 `onSuccess` 同步回写 `setQueryData` / `setQueriesData` 消除快速关开静默回滚；删除踩坑同步清理详情缓存并失效 `harvests.all` / `links.all`；补齐 `project-hub-page`、`project-decisions-tab`、`project-harvests-tab`、`skills-page` 渲染期水合守卫。
+  3. 恢复快照与导入 `.zip` 前统一调用 `prepareForDatabaseReplace` 先落盘或经用户确认放弃失败草稿，完成后重置查询缓存。
+  4. 新增 `db::backup::verify_atlas_db_file`（校验 `integrity_check`、`1 <= user_version <= LATEST_VERSION`、旧版临时库试跑迁移与 17 张表/列契约）；`Db::open` 直接读取 `PRAGMA user_version` 提前拦截高版本库（实测 `rusqlite_migration::current_version` 对高版本返回 `Outside` 而非 `Inside`）。
+  5. `archive.rs` 改为先暂存新图片再切库再换图（换图失败自动回滚数据库），旧图片目录迁至 `backups/assets-before-import-<ts>/` 留存并写入返回提示。
+- **搜索索引 v2 与性能重构（迁移 `013`，`LATEST_VERSION = 13`）**：
+  - 原型 v2 实测（20,000 笔记 + 2,000 踩坑，release）：自动保存 `upsert` **42 ms → 1.18 ms**（35.6×），批量重建 **593 s → 9.9 s**（59.9×），宽命中长词 `Rust` **132 ms → 3.41 ms**（38.7×），宽命中 1 字 `锁` **124 ms → 2.41 ms**（51.5×），混合词 `Rust 锁` **5.69 ms**，无命中 `zzqqxx` **79 ms → 0.038 ms**（`atlas.db` 体积 320.3 MB）。
+  - 落地 [013_search_index_v2.sql](../src-tauri/src/db/migrations/013_search_index_v2.sql)（`search_docs` + 外接 `search_fts` + 无内容 `search_grams`）、重写 `SearchIndexer`（含 `begin_bulk_rebuild` / `finish_bulk_rebuild`）与 `SearchService`（Rust 侧集合交集/评分/覆盖索引提前终止、Unicode 小写变长安全摘要 `build_snippet`）；`AppState::init` 升级后自动调用 `ensure_populated()` 补建索引；`kb_service::index_all_notes` 批量查询消除 2N+1；项目与踩坑列表补稳定次级排序键 `id ASC`。
+- **P2 / P3 与复核确认项全量修复**：
+  - 99 个 Tauri Commands（含原 92 个同步命令）全部改为 `async` + `commands::run_blocking` 脱离 UI 主线程；新增 `save_image_asset_raw` 原始二进制上传通道（绕开 JSON 数字数组膨胀）；托盘退出新增 `ack_quit_request` 存活 ACK 与 3 秒超时兜底。
+  - `db/mod.rs` 迁移前强备移至池化切 WAL 之前并增加启动临时文件回收与缺失 `assets` 兜底恢复；`db/backup.rs` 改名前重命名 `-wal`/`-shm` 并在失败时回滚。
+  - `kb_service.rs` 导出改为子树查询 + 同级暂存目录原子切换 + 清洗重名消歧 + 复用 `domain::sanitize_file_stem`（保留名与 64 字符限长）+ `list_notes` 省略正文负载 + 重新导入 `assets/` 引用保留/复制或报缺图。
+  - `exporter/markdown.rs` 转义 YAML 控制字符并对日期加引号；`ai_service.rs`（保留原未提交改动基础）配置原子写与损坏拒覆、`http_status_as_error(false)` + 2 MiB 限长 + 保留 `error.message`、修正 `max_tokens` 截断提示。
+  - 后端完整性：`skill_service` 合并防自环与缺失技能/冲突可读报错、`pitfall_service` / `kb_service` 缺失技能校验、`decision_service` 禁清空日期 + `domain::validate_iso_date` 日期与区间校验、踩坑/决策提炼 STAR 幂等去重、`asset_service` 快照扫描补 `LIKE '%assets/%'`、`commands/backup.rs` `open_local_path` 服务端目录白名单、`prompt_service` 多跳分类环检测与 `tag`/`query` SQL 下推、`project_import_service` 单事务原子导入与 `local_repo_path` 去重。
+  - 前端体验与一致性：拖拽移动前 flush 防旧闭包串写；编辑器 `transformPastedHTML` 过滤外部/base64 图片、异步插图防串文档、120ms 防抖序列化配合 `registerPreFlush` 与仅源码模式同步 `sourceDraft`；`relative-image` 切图清空并拒绝远程 URL；导出当前笔记先重新读取最新笔记并修正非目录视图文案；命令面板防双击与失败提示；提炼 STAR 禁用锁、列表置顶/状态/解绑 `onError`、提示词新建防双击与删除分类联动清理、搜索输入 `useDebouncedValue`、其余 5 个 AI 触发按钮接入 `onBeforeRun` 保存。
+- **验证**：`pnpm verify` 退出码 `0`（`eslint .`、`tsc --noEmit`、`vite build`、`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test` **84 passed; 0 failed; 1 ignored**）；生产 `SearchService` release 实测 10,000 条记录：`Rust 锁` p50 **1.92 ms**（max 2.65 ms）、`锁` p50 **0.69 ms**（max 0.89 ms）、`Rust` p50 **1.32 ms**（max 1.49 ms）。
+
+## 2026-12-28 — 界面打磨 UI.1：项目档案首页下拉控件与文案
+
+- **改动**：
+  - 新增 [select.tsx](../src/components/ui/select.tsx)：封装 `@animate-ui/react` 的 Radix Select 原语，触发器 `h-9 text-sm` 与输入框、按钮等高，菜单从触发器位置弹出，最大高度 24rem，零新增依赖。
+  - [project-list-page.tsx](../src/features/projects/project-list-page.tsx)：4 个筛选下拉与新建弹窗 2 个下拉换成新组件；用 `ALL = "all"` 表示「不限」（组件不接受空值），新增 `clearFilters`；空状态改为标题加主动作；置顶按钮改为悬停或聚焦时出现，标题前的图钉只作状态指示。
+  - 文案：`完整新建` 改 `新建项目`，占位符改 `项目名称，回车创建`，简介占位改 `这个项目是做什么的`，表头改 `最近更新`，技术栈分隔符改顿号，计数改 `踩坑 n · 决策 n · 收获 n`，删除 `暂无简介`。
+- **验证**：`pnpm typecheck`、`pnpm lint`、`pnpm build` 退出码均为 `0`；`impeccable detect` 对两个文件返回 `[]`；在浏览器中用模拟数据实测 1360×860 布局，下拉展开与勾选、空状态、新建弹窗、深色模式均正常。
+- **未验证**：真实桌面窗口未目视核对（桌面自动化与浏览器扩展当前不可用，改用浏览器加模拟数据）；构建体积含工作区既有未提交改动，无法单独归因本步。

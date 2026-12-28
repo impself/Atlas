@@ -745,3 +745,13 @@ SQLite 的 `ORDER BY` 在 `LIMIT` 之前执行。准确标题和更新时间参�
 
 - **删除策略随业务语义选择**：知识库目录使用 `ON DELETE RESTRICT`（防止误删非空资料夹）；提示词分类按需求使用 `ON DELETE SET NULL`（删除分类时自动保留全部提示词并归入「未分类」，并在服务层先把子分类 `parent_id` 上移至原父级避免断链）。
 - **两阶段导入规避父子顺序依赖**：导入外部多级分类时，如果子分类排在父分类前面直接插入会触发外键约束报错；先按 `parent_id = NULL` 插入所有节点，再统一回填 `parent_id`，彻底免疫乱序数据并保持 100% 幂等。
+
+### 6.17 ⭐ 索引 v2、Raw IPC 与防死锁经验 — 全量缺陷修复
+
+对应代码：`src-tauri/src/db/migrations/013_search_index_v2.sql`、`src-tauri/src/services/search_indexer.rs`、`src-tauri/src/services/search_service.rs`、`src-tauri/src/db/mod.rs`、`src-tauri/src/commands/asset.rs`
+
+- **`rusqlite_migration::current_version` 的高版本陷阱**：当数据库 `PRAGMA user_version` 高于二进制内嵌迁移数时，该方法返回的是 `SchemaVersion::Outside(v)` 而非 `SchemaVersion::Inside(v)`。若只匹配 `Inside`，高版本拦截会直接漏判；直接查询 `PRAGMA user_version` 才能统一覆盖所有数值。
+- **外接内容 FTS5 + 交错编码短词索引**：将文档正文收口在普通表 `search_docs`（以 `(entity_type, entity_id)` 唯一索引定位删除，彻底消除 `UNINDEXED` 列全表扫描），`search_fts` 使用 `content='search_docs'` 由触发器维护；`search_grams` 用 `content=''`、`contentless_delete=1` 存储空格交错文本，使 1/2 字词也成为合法三元组直接走倒排索引。重建索引时临时摘除触发器、批量插入后再 `VALUES ('rebuild')`，2.2 万文档耗时由 ~593 s 降至 9.9 s。
+- **Unicode 小写变长与摘要切片**：`'İ'.to_lowercase()` 会产出 2 个字符（`'i'` + `'\u{0307}'`）。在 `lower_compact` 中算出的字符偏移直接切原文本可能越界 panic；构建 `byte_to_orig_char` 映射表可从根源消除这类越界。
+- **Tauri v2 Raw Binary IPC**：`save_image_asset_raw` 通过 `tauri::ipc::Request<'_>` 直接接收 `InvokeBody::Raw` 二进制流（扩展名放在请求头 `x-ext-hint`），避免大截图转成 JSON 数字数组导致的 ~3.5× 膨胀与序列化卡顿；在 `lib.rs` 中配合显式函数指针签名 `fn(tauri::ipc::Invoke<tauri::Wry>) -> bool` 即可与 `tauri-specta` 生成的处理器无侵入并存。
+- **托盘退出的「存活 ACK」而非盲目强杀**：`atlas://request-quit` 发出后 3 秒内若渲染进程未回传 `ack_quit_request`（说明页面真卡死），才执行 `app.exit(0)`；只要已回传 ACK，即使正在弹窗等待用户处理保存失败，也绝不强杀丢数据。
