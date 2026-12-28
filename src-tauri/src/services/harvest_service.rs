@@ -1,4 +1,6 @@
-//! 收获与里程碑（含强类型 STAR 卡片）业务逻辑。
+//! 收获与项目亮点（含强类型 STAR 四列、证明材料、单条简历描述与来源追溯）业务逻辑。
+
+use std::collections::HashMap;
 
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use uuid::Uuid;
@@ -7,7 +9,7 @@ use crate::db::DbHandle;
 use crate::domain::{
     error::{AppError, AppResult},
     event::{DomainEvent, EventBus},
-    harvest::{CreateHarvestInput, Harvest, HarvestKind, UpdateHarvestInput},
+    harvest::{CreateHarvestInput, Harvest, HarvestKind, HarvestSource, UpdateHarvestInput},
     now_utc_rfc3339,
 };
 use crate::services::{
@@ -16,7 +18,10 @@ use crate::services::{
 };
 
 const COLUMNS: &str = "id, project_id, kind, title, content_md, star_situation_md, \
-                       star_task_md, star_action_md, star_result_md, created_at, updated_at";
+                       star_task_md, star_action_md, star_result_md, \
+                       evidence_md, resume_line, is_interview_focus, created_at, updated_at";
+
+pub const RELATION_DERIVED_FROM: &str = "derived_from";
 
 pub struct HarvestService {
     db: DbHandle,
@@ -31,7 +36,7 @@ impl HarvestService {
     pub fn create(&self, input: CreateHarvestInput) -> AppResult<Harvest> {
         let title = input.title.trim();
         if title.is_empty() {
-            return Err(AppError::Validation("收获标题不能为空".into()));
+            return Err(AppError::Validation("亮点标题不能为空".into()));
         }
         let now = now_utc_rfc3339();
         let harvest = Harvest {
@@ -44,6 +49,10 @@ impl HarvestService {
             star_task_md: input.star_task_md,
             star_action_md: input.star_action_md,
             star_result_md: input.star_result_md,
+            evidence_md: input.evidence_md,
+            resume_line: input.resume_line.trim().to_owned(),
+            is_interview_focus: input.is_interview_focus,
+            sources: Vec::new(),
             created_at: now.clone(),
             updated_at: now,
         };
@@ -83,11 +92,19 @@ impl HarvestService {
                 ),
             };
             let mut stmt = conn.prepare(&sql)?;
-            let rows = match kind {
-                Some(k) => stmt.query_map(params![project_id, k.as_str()], row_to_harvest)?,
-                None => stmt.query_map(params![project_id], row_to_harvest)?,
+            let mut items = match kind {
+                Some(k) => stmt
+                    .query_map(params![project_id, k.as_str()], row_to_harvest)?
+                    .collect::<Result<Vec<_>, _>>()?,
+                None => stmt
+                    .query_map(params![project_id], row_to_harvest)?
+                    .collect::<Result<Vec<_>, _>>()?,
             };
-            Ok(rows.collect::<Result<Vec<_>, _>>()?)
+            let mut sources_map = fetch_sources_for_project(conn, project_id)?;
+            for item in &mut items {
+                item.sources = sources_map.remove(&item.id).unwrap_or_default();
+            }
+            Ok(items)
         })
     }
 
@@ -99,7 +116,7 @@ impl HarvestService {
             if let Some(title) = input.title {
                 let trimmed = title.trim();
                 if trimmed.is_empty() {
-                    return Err(AppError::Validation("收获标题不能为空".into()));
+                    return Err(AppError::Validation("亮点标题不能为空".into()));
                 }
                 harvest.title = trimmed.to_owned();
             }
@@ -121,13 +138,23 @@ impl HarvestService {
             if let Some(v) = input.star_result_md {
                 harvest.star_result_md = v;
             }
+            if let Some(v) = input.evidence_md {
+                harvest.evidence_md = v;
+            }
+            if let Some(v) = input.resume_line {
+                harvest.resume_line = v.trim().to_owned();
+            }
+            if let Some(focus) = input.is_interview_focus {
+                harvest.is_interview_focus = focus;
+            }
             harvest.updated_at = now_utc_rfc3339();
 
             tx.execute(
                 "UPDATE harvests SET
                     kind = ?1, title = ?2, content_md = ?3, star_situation_md = ?4,
-                    star_task_md = ?5, star_action_md = ?6, star_result_md = ?7, updated_at = ?8
-                 WHERE id = ?9",
+                    star_task_md = ?5, star_action_md = ?6, star_result_md = ?7,
+                    evidence_md = ?8, resume_line = ?9, is_interview_focus = ?10, updated_at = ?11
+                 WHERE id = ?12",
                 params![
                     harvest.kind.as_str(),
                     harvest.title,
@@ -136,13 +163,17 @@ impl HarvestService {
                     harvest.star_task_md,
                     harvest.star_action_md,
                     harvest.star_result_md,
+                    harvest.evidence_md,
+                    harvest.resume_line,
+                    harvest.is_interview_focus,
                     harvest.updated_at,
                     harvest.id,
                 ],
             )?;
             index_harvest(&tx, &harvest)?;
+            let loaded = fetch_harvest(&tx, &harvest.id)?;
             tx.commit()?;
-            Ok::<Harvest, AppError>(harvest)
+            Ok::<Harvest, AppError>(loaded)
         })?;
 
         self.events.publish(&DomainEvent::HarvestUpdated {
@@ -179,8 +210,8 @@ pub(crate) fn insert_harvest_in_tx(tx: &Transaction<'_>, harvest: &Harvest) -> A
         "INSERT INTO harvests (
             id, project_id, kind, title, content_md,
             star_situation_md, star_task_md, star_action_md, star_result_md,
-            created_at, updated_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            evidence_md, resume_line, is_interview_focus, created_at, updated_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         params![
             harvest.id,
             harvest.project_id,
@@ -191,11 +222,30 @@ pub(crate) fn insert_harvest_in_tx(tx: &Transaction<'_>, harvest: &Harvest) -> A
             harvest.star_task_md,
             harvest.star_action_md,
             harvest.star_result_md,
+            harvest.evidence_md,
+            harvest.resume_line,
+            harvest.is_interview_focus,
             harvest.created_at,
             harvest.updated_at,
         ],
     )?;
     index_harvest(tx, harvest)
+}
+
+/// 在提炼事务内记录 `source -> harvest` 的 `derived_from` 来源关系。
+pub(crate) fn link_harvest_source(
+    tx: &Transaction<'_>,
+    source_type: &str,
+    source_id: &str,
+    harvest_id: &str,
+) -> AppResult<()> {
+    tx.execute(
+        "INSERT OR IGNORE INTO entity_links (
+            source_type, source_id, target_type, target_id, relation_type
+         ) VALUES (?1, ?2, 'harvest', ?3, ?4)",
+        params![source_type, source_id, harvest_id, RELATION_DERIVED_FROM],
+    )?;
+    Ok(())
 }
 
 pub(crate) fn index_harvest(tx: &Transaction<'_>, harvest: &Harvest) -> AppResult<()> {
@@ -205,6 +255,8 @@ pub(crate) fn index_harvest(tx: &Transaction<'_>, harvest: &Harvest) -> AppResul
         harvest.star_task_md.as_str(),
         harvest.star_action_md.as_str(),
         harvest.star_result_md.as_str(),
+        harvest.evidence_md.as_str(),
+        harvest.resume_line.as_str(),
     ]
     .into_iter()
     .filter(|s| !s.is_empty())
@@ -223,13 +275,92 @@ pub(crate) fn index_harvest(tx: &Transaction<'_>, harvest: &Harvest) -> AppResul
 }
 
 fn fetch_harvest(conn: &Connection, id: &str) -> AppResult<Harvest> {
-    conn.query_row(
-        &format!("SELECT {COLUMNS} FROM harvests WHERE id = ?1"),
-        params![id],
-        row_to_harvest,
-    )
-    .optional()?
-    .ok_or_else(|| AppError::NotFound(format!("收获记录不存在: {id}")))
+    let mut harvest = conn
+        .query_row(
+            &format!("SELECT {COLUMNS} FROM harvests WHERE id = ?1"),
+            params![id],
+            row_to_harvest,
+        )
+        .optional()?
+        .ok_or_else(|| AppError::NotFound(format!("亮点记录不存在: {id}")))?;
+    harvest.sources = fetch_single_harvest_sources(conn, id)?;
+    Ok(harvest)
+}
+
+fn fetch_single_harvest_sources(
+    conn: &Connection,
+    harvest_id: &str,
+) -> AppResult<Vec<HarvestSource>> {
+    let mut stmt = conn.prepare(
+        "SELECT el.source_type, el.source_id,
+                CASE el.source_type
+                    WHEN 'pitfall' THEN f.title
+                    WHEN 'decision' THEN d.title
+                END AS title,
+                CASE el.source_type
+                    WHEN 'pitfall' THEN f.project_id
+                    WHEN 'decision' THEN d.project_id
+                END AS project_id
+         FROM entity_links el
+         LEFT JOIN pitfalls f ON el.source_type = 'pitfall' AND f.id = el.source_id
+         LEFT JOIN decisions d ON el.source_type = 'decision' AND d.id = el.source_id
+         WHERE el.target_type = 'harvest'
+           AND el.target_id = ?1
+           AND el.relation_type = ?2
+           AND (f.id IS NOT NULL OR d.id IS NOT NULL)
+         ORDER BY el.created_at ASC",
+    )?;
+    let rows = stmt.query_map(params![harvest_id, RELATION_DERIVED_FROM], |row| {
+        Ok(HarvestSource {
+            source_type: row.get("source_type")?,
+            source_id: row.get("source_id")?,
+            title: row.get("title")?,
+            project_id: row.get("project_id")?,
+        })
+    })?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+fn fetch_sources_for_project(
+    conn: &Connection,
+    project_id: &str,
+) -> AppResult<HashMap<String, Vec<HarvestSource>>> {
+    let mut stmt = conn.prepare(
+        "SELECT el.target_id AS harvest_id, el.source_type, el.source_id,
+                CASE el.source_type
+                    WHEN 'pitfall' THEN f.title
+                    WHEN 'decision' THEN d.title
+                END AS title,
+                CASE el.source_type
+                    WHEN 'pitfall' THEN f.project_id
+                    WHEN 'decision' THEN d.project_id
+                END AS project_id
+         FROM entity_links el
+         JOIN harvests h ON el.target_type = 'harvest' AND h.id = el.target_id
+         LEFT JOIN pitfalls f ON el.source_type = 'pitfall' AND f.id = el.source_id
+         LEFT JOIN decisions d ON el.source_type = 'decision' AND d.id = el.source_id
+         WHERE h.project_id = ?1
+           AND el.relation_type = ?2
+           AND (f.id IS NOT NULL OR d.id IS NOT NULL)
+         ORDER BY el.created_at ASC",
+    )?;
+    let mut map: HashMap<String, Vec<HarvestSource>> = HashMap::new();
+    let rows = stmt.query_map(params![project_id, RELATION_DERIVED_FROM], |row| {
+        Ok((
+            row.get::<_, String>("harvest_id")?,
+            HarvestSource {
+                source_type: row.get("source_type")?,
+                source_id: row.get("source_id")?,
+                title: row.get("title")?,
+                project_id: row.get("project_id")?,
+            },
+        ))
+    })?;
+    for row in rows {
+        let (harvest_id, source) = row?;
+        map.entry(harvest_id).or_default().push(source);
+    }
+    Ok(map)
 }
 
 pub(crate) fn row_to_harvest(row: &Row<'_>) -> rusqlite::Result<Harvest> {
@@ -244,6 +375,10 @@ pub(crate) fn row_to_harvest(row: &Row<'_>) -> rusqlite::Result<Harvest> {
         star_task_md: row.get("star_task_md")?,
         star_action_md: row.get("star_action_md")?,
         star_result_md: row.get("star_result_md")?,
+        evidence_md: row.get("evidence_md")?,
+        resume_line: row.get("resume_line")?,
+        is_interview_focus: row.get("is_interview_focus")?,
+        sources: Vec::new(),
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
     })

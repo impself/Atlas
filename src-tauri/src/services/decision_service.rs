@@ -13,7 +13,7 @@ use crate::domain::{
 };
 use crate::services::{
     clean_nullable,
-    harvest_service::insert_harvest_in_tx,
+    harvest_service::{insert_harvest_in_tx, link_harvest_source},
     search_indexer::{EntityType, SearchDoc, SearchIndexer},
     unknown_db_value,
 };
@@ -212,7 +212,7 @@ impl DecisionService {
             let now = now_utc_rfc3339();
             let draft = Harvest {
                 id: Uuid::now_v7().to_string(),
-                project_id: decision.project_id,
+                project_id: decision.project_id.clone(),
                 kind: HarvestKind::Star,
                 title: format!("架构决策：{}", decision.title),
                 content_md: String::new(),
@@ -220,12 +220,24 @@ impl DecisionService {
                 star_task_md: decision.alternatives_md,
                 star_action_md: action,
                 star_result_md: String::new(),
+                evidence_md: String::new(),
+                resume_line: String::new(),
+                is_interview_focus: false,
+                sources: Vec::new(),
                 created_at: now.clone(),
                 updated_at: now,
             };
             insert_harvest_in_tx(&tx, &draft)?;
+            link_harvest_source(&tx, "decision", &decision.id, &draft.id)?;
             tx.commit()?;
-            Ok::<Harvest, AppError>(draft)
+            let mut loaded = draft;
+            loaded.sources.push(crate::domain::harvest::HarvestSource {
+                source_type: "decision".to_owned(),
+                source_id: decision.id,
+                title: decision.title,
+                project_id: Some(decision.project_id),
+            });
+            Ok::<Harvest, AppError>(loaded)
         })?;
 
         self.events.publish(&DomainEvent::HarvestCreated {

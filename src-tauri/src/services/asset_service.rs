@@ -6,11 +6,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::db::DbHandle;
+use crate::db::{DbHandle, backup::Slot};
 use crate::domain::error::{AppError, AppResult};
 
 /// 本地图片目录名，位于 `$APPDATA/assets/`。
@@ -75,17 +75,17 @@ impl AssetService {
         Ok(format!("{ASSET_DIR_NAME}/{filename}"))
     }
 
-    /// 扫描 `$APPDATA/assets/` 下未被任何 Markdown 正文引用的图片文件。
+    /// 扫描当前数据库和保留快照均未引用的图片。
     pub fn scan_orphans(&self) -> AppResult<Vec<OrphanAsset>> {
         let dir = self.assets_dir();
         if !dir.is_dir() {
             return Ok(Vec::new());
         }
-        let referenced = self.db.with_conn(collect_all_referenced_assets)?;
+        let referenced = self.referenced_assets()?;
         list_orphan_files(&dir, &referenced)
     }
 
-    /// 清理所有未被任何 Markdown 字段引用的孤儿图片。
+    /// 清理当前数据库和保留快照均未引用的图片。
     pub fn cleanup_orphans(&self) -> AppResult<OrphanCleanupResult> {
         let dir = self.assets_dir();
         if !dir.is_dir() {
@@ -95,7 +95,7 @@ impl AssetService {
                 deleted_paths: Vec::new(),
             });
         }
-        let referenced = self.db.with_conn(collect_all_referenced_assets)?;
+        let referenced = self.referenced_assets()?;
         let orphans = list_orphan_files(&dir, &referenced)?;
         let mut deleted_paths = Vec::new();
         let mut reclaimed_bytes = 0.0_f64;
@@ -118,6 +118,24 @@ impl AssetService {
             reclaimed_bytes,
             deleted_paths,
         })
+    }
+
+    fn referenced_assets(&self) -> AppResult<HashSet<String>> {
+        let mut paths = HashSet::new();
+        self.db
+            .with_conn(|conn| collect_referenced_assets(conn, &mut paths))?;
+        let backups = self.db.backups();
+        for slot in Slot::ALL {
+            for path in backups.list(slot)? {
+                let checked = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                    .map_err(AppError::from)
+                    .and_then(|conn| collect_referenced_assets(&conn, &mut paths));
+                checked.map_err(|err| {
+                    AppError::Internal(format!("无法检查快照 {} 的图片引用: {err}", path.display()))
+                })?;
+            }
+        }
+        Ok(paths)
     }
 }
 
@@ -211,25 +229,54 @@ fn detect_image_ext(bytes: &[u8], _ext_hint: Option<&str>) -> AppResult<&'static
     ))
 }
 
-fn collect_all_referenced_assets(conn: &mut Connection) -> AppResult<HashSet<String>> {
-    let mut set = HashSet::new();
+fn collect_referenced_assets(conn: &Connection, paths: &mut HashSet<String>) -> AppResult<()> {
+    let project_fields = if conn.column_exists(None, "projects", "architecture_md")? {
+        "SELECT overview_md || '\n' || responsibilities_md || '\n' || intro_short_md ||
+                '\n' || intro_long_md || '\n' || resume_md || '\n' || architecture_md FROM projects"
+    } else if conn.column_exists(None, "projects", "responsibilities_md")? {
+        "SELECT overview_md || '\n' || responsibilities_md || '\n' || intro_short_md ||
+                '\n' || intro_long_md || '\n' || resume_md FROM projects"
+    } else {
+        "SELECT overview_md FROM projects WHERE overview_md LIKE '%assets/%'"
+    };
+    let pitfall_fields = if conn.column_exists(None, "pitfalls", "investigation_md")? {
+        "SELECT symptom_md || '\n' || investigation_md || '\n' || root_cause_md ||
+                '\n' || solution_md || '\n' || verification_md FROM pitfalls"
+    } else {
+        "SELECT symptom_md || '\n' || root_cause_md || '\n' || solution_md FROM pitfalls"
+    };
+    let harvest_fields = if conn.column_exists(None, "harvests", "evidence_md")? {
+        "SELECT content_md || '\n' || star_situation_md || '\n' || star_task_md ||
+                '\n' || star_action_md || '\n' || star_result_md || '\n' || evidence_md FROM harvests"
+    } else {
+        "SELECT content_md || '\n' || star_situation_md || '\n' || star_task_md ||
+                '\n' || star_action_md || '\n' || star_result_md FROM harvests"
+    };
     let queries = [
-        "SELECT overview_md FROM projects WHERE overview_md LIKE '%assets/%'",
-        "SELECT symptom_md || '\n' || root_cause_md || '\n' || solution_md FROM pitfalls",
-        "SELECT context_md || '\n' || alternatives_md || '\n' || choice_md || '\n' || rationale_md FROM decisions",
-        "SELECT content_md || '\n' || star_situation_md || '\n' || star_task_md || '\n' || star_action_md || '\n' || star_result_md FROM harvests",
+        ("projects", project_fields),
+        ("pitfalls", pitfall_fields),
+        (
+            "decisions",
+            "SELECT context_md || '\n' || alternatives_md || '\n' || choice_md || '\n' || rationale_md FROM decisions",
+        ),
+        ("harvests", harvest_fields),
+        (
+            "interview_questions",
+            "SELECT answer_md || '\n' || follow_up_md FROM interview_questions",
+        ),
     ];
-    for sql in queries {
+    for (table, sql) in queries {
+        // 迁移前快照可能还没有新增的表。
+        if !conn.table_exists(None, table)? {
+            continue;
+        }
         let mut stmt = conn.prepare(sql)?;
         let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
         for row in rows {
-            let text = row?;
-            for r in extract_asset_refs(&text) {
-                set.insert(r);
-            }
+            paths.extend(extract_asset_refs(&row?));
         }
     }
-    Ok(set)
+    Ok(())
 }
 
 fn list_orphan_files(dir: &Path, referenced: &HashSet<String>) -> AppResult<Vec<OrphanAsset>> {
@@ -340,6 +387,87 @@ mod tests {
             let cleaned = service.cleanup_orphans().expect("clean");
             assert_eq!(cleaned.deleted_count, 1);
             assert!(service.scan_orphans().expect("scan after").is_empty());
+        });
+    }
+
+    #[test]
+    fn cleanup_preserves_images_referenced_by_recoverable_snapshots() {
+        use crate::services::backup_service::BackupService;
+        use rusqlite::Connection;
+
+        with_asset_env(|service, db| {
+            let screenshot = include_bytes!("../../icons/32x32.png");
+            let current = service
+                .save_image(screenshot, None)
+                .expect("save screenshot");
+            let older = service
+                .save_image(include_bytes!("../../icons/128x128.png"), None)
+                .expect("save older screenshot");
+            let orphan = service
+                .save_image(include_bytes!("../../icons/128x128@2x.png"), None)
+                .expect("save unused screenshot");
+            let overview = format!("![截图]({current})");
+            db.with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO projects (id, name, intro_long_md) VALUES ('p1', 'Atlas', ?1)",
+                    [&overview],
+                )?;
+                Ok::<_, AppError>(())
+            })
+            .expect("create project");
+
+            let snapshots = BackupService::new(db.clone());
+            let manual = snapshots.create_manual_snapshot().expect("manual snapshot");
+            let legacy_dir = db.data_dir().join("backups/pre-migration");
+            fs::create_dir_all(&legacy_dir).expect("create older snapshot directory");
+            let mut legacy = Connection::open(legacy_dir.join("atlas-20261201-000000.db"))
+                .expect("open version one snapshot");
+            crate::db::migrations::all()
+                .to_version(&mut legacy, 1)
+                .expect("version one schema");
+            legacy
+                .execute(
+                    "INSERT INTO projects (id, name, overview_md) VALUES ('p2', '旧项目', ?1)",
+                    [format!("![旧截图]({older})")],
+                )
+                .expect("add version one reference");
+            drop(legacy);
+
+            db.with_conn(|conn| {
+                conn.execute("UPDATE projects SET intro_long_md = '' WHERE id = 'p1'", [])?;
+                Ok::<_, AppError>(())
+            })
+            .expect("remove live reference");
+
+            let scanned = service.scan_orphans().expect("scan images");
+            assert_eq!(scanned.len(), 1);
+            assert_eq!(scanned[0].rel_path, orphan);
+            assert_eq!(
+                service
+                    .cleanup_orphans()
+                    .expect("clean images")
+                    .deleted_paths,
+                [orphan]
+            );
+            assert!(db.data_dir().join(older).is_file());
+
+            snapshots
+                .restore_snapshot("manual", &manual)
+                .expect("restore snapshot");
+            let restored = db
+                .with_conn(|conn| {
+                    Ok::<String, AppError>(conn.query_row(
+                        "SELECT intro_long_md FROM projects WHERE id = 'p1'",
+                        [],
+                        |row| row.get(0),
+                    )?)
+                })
+                .expect("read restored project");
+            assert_eq!(restored, overview);
+            assert_eq!(
+                fs::read(db.data_dir().join(current)).expect("read restored screenshot"),
+                screenshot
+            );
         });
     }
 }

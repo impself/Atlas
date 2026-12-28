@@ -26,7 +26,8 @@ use crate::services::{
 
 /// 列表与详情共用的列清单。
 const COLUMNS: &str = "id, name, summary, overview_md, status, kind, pinned, start_date, end_date, \
-                       repo_url, local_repo_path, demo_url, created_at, updated_at";
+                       repo_url, local_repo_path, demo_url, created_at, updated_at, \
+                       responsibilities_md, intro_short_md, intro_long_md, resume_md, architecture_md";
 
 pub struct ProjectService {
     db: DbHandle,
@@ -50,6 +51,11 @@ impl ProjectService {
             name: name.to_owned(),
             summary: input.summary.trim().to_owned(),
             overview_md: String::new(),
+            responsibilities_md: String::new(),
+            intro_short_md: String::new(),
+            intro_long_md: String::new(),
+            resume_md: String::new(),
+            architecture_md: String::new(),
             status: input.status.unwrap_or(ProjectStatus::Idea),
             kind: input.kind.unwrap_or(ProjectKind::Personal),
             pinned: input.pinned,
@@ -100,6 +106,7 @@ impl ProjectService {
                 pitfall_count: counts.0,
                 decision_count: counts.1,
                 harvest_count: counts.2,
+                interview_count: counts.3,
             })
         })
     }
@@ -129,14 +136,15 @@ impl ProjectService {
                 .into_iter()
                 .map(|project| {
                     let skills = skills_map.remove(&project.id).unwrap_or_default();
-                    let (pitfall_count, decision_count, harvest_count) =
-                        counts_map.get(&project.id).copied().unwrap_or((0, 0, 0));
+                    let (pitfall_count, decision_count, harvest_count, interview_count) =
+                        counts_map.get(&project.id).copied().unwrap_or((0, 0, 0, 0));
                     ProjectCard {
                         project,
                         skills,
                         pitfall_count,
                         decision_count,
                         harvest_count,
+                        interview_count,
                     }
                 })
                 .collect();
@@ -162,6 +170,21 @@ impl ProjectService {
             }
             if let Some(overview_md) = input.overview_md {
                 project.overview_md = overview_md;
+            }
+            if let Some(content) = input.responsibilities_md {
+                project.responsibilities_md = content;
+            }
+            if let Some(content) = input.intro_short_md {
+                project.intro_short_md = content;
+            }
+            if let Some(content) = input.intro_long_md {
+                project.intro_long_md = content;
+            }
+            if let Some(content) = input.resume_md {
+                project.resume_md = content;
+            }
+            if let Some(content) = input.architecture_md {
+                project.architecture_md = content;
             }
             if let Some(status) = input.status {
                 project.status = status;
@@ -193,8 +216,10 @@ impl ProjectService {
                 "UPDATE projects SET
                     name = ?1, summary = ?2, overview_md = ?3, status = ?4, kind = ?5,
                     pinned = ?6, start_date = ?7, end_date = ?8, repo_url = ?9,
-                    local_repo_path = ?10, demo_url = ?11, updated_at = ?12
-                 WHERE id = ?13",
+                    local_repo_path = ?10, demo_url = ?11, responsibilities_md = ?12,
+                    intro_short_md = ?13, intro_long_md = ?14, resume_md = ?15,
+                    architecture_md = ?16, updated_at = ?17
+                 WHERE id = ?18",
                 params![
                     project.name,
                     project.summary,
@@ -207,6 +232,11 @@ impl ProjectService {
                     project.repo_url,
                     project.local_repo_path,
                     project.demo_url,
+                    project.responsibilities_md,
+                    project.intro_short_md,
+                    project.intro_long_md,
+                    project.resume_md,
+                    project.architecture_md,
                     project.updated_at,
                     project.id,
                 ],
@@ -245,7 +275,9 @@ impl ProjectService {
                     OR (source_type = 'decision' AND source_id IN (SELECT id FROM decisions WHERE project_id = ?1))
                     OR (target_type = 'decision' AND target_id IN (SELECT id FROM decisions WHERE project_id = ?1))
                     OR (source_type = 'harvest' AND source_id IN (SELECT id FROM harvests WHERE project_id = ?1))
-                    OR (target_type = 'harvest' AND target_id IN (SELECT id FROM harvests WHERE project_id = ?1))",
+                    OR (target_type = 'harvest' AND target_id IN (SELECT id FROM harvests WHERE project_id = ?1))
+                    OR (source_type = 'interview_question' AND source_id IN (SELECT id FROM interview_questions WHERE project_id = ?1))
+                    OR (target_type = 'interview_question' AND target_id IN (SELECT id FROM interview_questions WHERE project_id = ?1))",
                 params![id],
             )?;
             tx.execute("DELETE FROM projects WHERE id = ?1", params![id])?;
@@ -259,14 +291,30 @@ impl ProjectService {
     }
 }
 
-pub(crate) fn index_project(tx: &rusqlite::Transaction<'_>, project: &Project) -> AppResult<()> {
-    let body = if project.overview_md.is_empty() {
-        project.summary.clone()
-    } else if project.summary.is_empty() {
-        project.overview_md.clone()
-    } else {
-        format!("{}\n{}", project.summary, project.overview_md)
-    };
+pub(crate) fn index_all_projects(tx: &rusqlite::Transaction<'_>) -> AppResult<u32> {
+    let mut stmt = tx.prepare(&format!("SELECT {COLUMNS} FROM projects"))?;
+    let mut total = 0;
+    for project in stmt.query_map([], row_to_project)? {
+        index_project(tx, &project?)?;
+        total += 1;
+    }
+    Ok(total)
+}
+
+fn index_project(tx: &rusqlite::Transaction<'_>, project: &Project) -> AppResult<()> {
+    let body = [
+        project.summary.as_str(),
+        project.overview_md.as_str(),
+        project.responsibilities_md.as_str(),
+        project.intro_short_md.as_str(),
+        project.intro_long_md.as_str(),
+        project.resume_md.as_str(),
+        project.architecture_md.as_str(),
+    ]
+    .into_iter()
+    .filter(|text| !text.is_empty())
+    .collect::<Vec<_>>()
+    .join("\n");
     SearchIndexer::upsert(
         tx,
         SearchDoc {
@@ -323,12 +371,7 @@ fn query_filtered_projects(conn: &Connection, filter: &ProjectFilter) -> AppResu
         ProjectSort::UpdatedDesc => "ORDER BY p.pinned DESC, p.updated_at DESC",
         ProjectSort::CreatedDesc => "ORDER BY p.pinned DESC, p.created_at DESC",
     };
-    let sql = format!(
-        "SELECT p.id, p.name, p.summary, p.overview_md, p.status, p.kind, p.pinned,
-                p.start_date, p.end_date, p.repo_url, p.local_repo_path, p.demo_url,
-                p.created_at, p.updated_at
-         FROM projects p {where_sql} {order_sql}"
-    );
+    let sql = format!("SELECT {COLUMNS} FROM projects p {where_sql} {order_sql}");
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(params_from_iter(values), row_to_project)?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -385,7 +428,7 @@ fn fetch_all_project_skills(
     Ok(map)
 }
 
-fn fetch_single_counts(conn: &Connection, project_id: &str) -> AppResult<(u32, u32, u32)> {
+fn fetch_single_counts(conn: &Connection, project_id: &str) -> AppResult<(u32, u32, u32, u32)> {
     let pitfalls: u32 = conn.query_row(
         "SELECT count(*) FROM pitfalls WHERE project_id = ?1",
         params![project_id],
@@ -401,15 +444,21 @@ fn fetch_single_counts(conn: &Connection, project_id: &str) -> AppResult<(u32, u
         params![project_id],
         |row| row.get(0),
     )?;
-    Ok((pitfalls, decisions, harvests))
+    let interviews: u32 = conn.query_row(
+        "SELECT count(*) FROM interview_questions WHERE project_id = ?1",
+        params![project_id],
+        |row| row.get(0),
+    )?;
+    Ok((pitfalls, decisions, harvests, interviews))
 }
 
-fn fetch_all_counts(conn: &Connection) -> AppResult<HashMap<String, (u32, u32, u32)>> {
-    let mut map: HashMap<String, (u32, u32, u32)> = HashMap::new();
+fn fetch_all_counts(conn: &Connection) -> AppResult<HashMap<String, (u32, u32, u32, u32)>> {
+    let mut map: HashMap<String, (u32, u32, u32, u32)> = HashMap::new();
     for (idx, sql) in [
         "SELECT project_id, count(*) FROM pitfalls WHERE project_id IS NOT NULL GROUP BY project_id",
         "SELECT project_id, count(*) FROM decisions GROUP BY project_id",
         "SELECT project_id, count(*) FROM harvests GROUP BY project_id",
+        "SELECT project_id, count(*) FROM interview_questions GROUP BY project_id",
     ]
     .into_iter()
     .enumerate()
@@ -420,11 +469,12 @@ fn fetch_all_counts(conn: &Connection) -> AppResult<HashMap<String, (u32, u32, u
         })?;
         for row in rows {
             let (project_id, cnt) = row?;
-            let entry = map.entry(project_id).or_insert((0, 0, 0));
+            let entry = map.entry(project_id).or_insert((0, 0, 0, 0));
             match idx {
                 0 => entry.0 = cnt,
                 1 => entry.1 = cnt,
-                _ => entry.2 = cnt,
+                2 => entry.2 = cnt,
+                _ => entry.3 = cnt,
             }
         }
     }
@@ -440,6 +490,11 @@ fn row_to_project(row: &Row<'_>) -> rusqlite::Result<Project> {
         name: row.get("name")?,
         summary: row.get("summary")?,
         overview_md: row.get("overview_md")?,
+        responsibilities_md: row.get("responsibilities_md")?,
+        intro_short_md: row.get("intro_short_md")?,
+        intro_long_md: row.get("intro_long_md")?,
+        resume_md: row.get("resume_md")?,
+        architecture_md: row.get("architecture_md")?,
         status: ProjectStatus::from_db(&status)
             .ok_or_else(|| unknown_db_value("项目状态", &status))?,
         kind: ProjectKind::from_db(&kind).ok_or_else(|| unknown_db_value("项目定位", &kind))?,
@@ -469,6 +524,7 @@ mod tests {
         event::{DomainEvent, EventBus},
         project::{ProjectFilter, ProjectKind, ProjectStatus, UpdateProjectInput},
     };
+    use crate::services::search_service::SearchService;
 
     type Published = Arc<Mutex<Vec<DomainEvent>>>;
 
@@ -634,6 +690,57 @@ mod tests {
                 .expect("fts");
             assert_eq!(fts_hits, 1);
             assert_eq!(published.lock().unwrap().len(), 3);
+        });
+    }
+
+    #[test]
+    fn interview_material_is_saved_and_rebuilt_into_search() {
+        with_service(|service, db, _| {
+            let project = service.create(named("Atlas")).expect("project");
+            let search = SearchService::new(db.clone());
+            let updated = service
+                .update(
+                    &project.id,
+                    UpdateProjectInput {
+                        responsibilities_md: Some("responsibilities marker".into()),
+                        intro_short_md: Some("shortintro marker".into()),
+                        intro_long_md: Some("longintro marker".into()),
+                        resume_md: Some("resume marker".into()),
+                        ..Default::default()
+                    },
+                )
+                .expect("write materials");
+            assert_eq!(service.get(&project.id).expect("detail").project, updated);
+            assert_eq!(
+                service.list().expect("list"),
+                std::slice::from_ref(&updated)
+            );
+            let cards = service.list_cards(ProjectFilter::default()).expect("cards");
+            assert_eq!(cards[0].project, updated);
+
+            for _ in 0..2 {
+                for term in ["responsibilities", "shortintro", "longintro", "resume"] {
+                    let hits = search.search(term, None).expect("find material");
+                    assert_eq!(hits.len(), 1);
+                    assert_eq!(hits[0].entity_id, project.id);
+                }
+                search.rebuild_index().expect("rebuild");
+            }
+
+            let revised = service
+                .update(
+                    &project.id,
+                    UpdateProjectInput {
+                        resume_md: Some(String::new()),
+                        ..Default::default()
+                    },
+                )
+                .expect("clear resume only");
+            assert!(revised.resume_md.is_empty());
+            assert_eq!(revised.responsibilities_md, updated.responsibilities_md);
+            assert_eq!(revised.intro_short_md, updated.intro_short_md);
+            assert_eq!(revised.intro_long_md, updated.intro_long_md);
+            assert!(search.search("resume", None).expect("cleared").is_empty());
         });
     }
 

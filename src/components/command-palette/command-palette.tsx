@@ -6,6 +6,7 @@ import {
   FolderKanban,
   GitBranch,
   HardDriveDownload,
+  HelpCircle,
   Layers,
   Moon,
   Plus,
@@ -23,8 +24,6 @@ import { callIpc, toIpcError } from "@/lib/ipc";
 import { ENTITY_TYPE_LABELS } from "@/lib/labels";
 import { useUiStore } from "@/stores/ui";
 
-const ENTITY_ORDER: EntityType[] = ["project", "pitfall", "decision", "harvest", "skill"];
-
 function EntityIcon({ type }: { type: EntityType }) {
   switch (type) {
     case "project":
@@ -35,6 +34,8 @@ function EntityIcon({ type }: { type: EntityType }) {
       return <GitBranch className="size-3.5 shrink-0 text-muted-foreground" />;
     case "harvest":
       return <Sparkles className="size-3.5 shrink-0 text-muted-foreground" />;
+    case "interview_question":
+      return <HelpCircle className="size-3.5 shrink-0 text-muted-foreground" />;
     case "skill":
       return <Layers className="size-3.5 shrink-0 text-muted-foreground" />;
   }
@@ -51,6 +52,7 @@ export function CommandPalette() {
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [backupError, setBackupError] = useState<string | null>(null);
 
   const createProject = useCreateProject();
   const createPitfall = useCreatePitfall();
@@ -72,6 +74,7 @@ export function CommandPalette() {
       setQuery("");
       setHits([]);
       setError(null);
+      setBackupError(null);
       return;
     }
     const trimmed = query.trim();
@@ -130,6 +133,11 @@ export function CommandPalette() {
           navigate(`/projects/${hit.project_id}?tab=harvests&drawer=${hit.entity_id}`);
         }
         break;
+      case "interview_question":
+        if (hit.project_id) {
+          navigate(`/projects/${hit.project_id}?tab=interview&drawer=${hit.entity_id}`);
+        }
+        break;
       case "skill":
         navigate(`/skills?drawer=${hit.entity_id}`);
         break;
@@ -150,10 +158,11 @@ export function CommandPalette() {
     navigate(`/pitfalls?drawer=${created.id}`);
   };
 
-  const grouped = ENTITY_ORDER.map((type) => ({
+  const resultTypes = Array.from(new Set(hits.map((hit) => hit.entity_type)));
+  const grouped = resultTypes.map((type) => ({
     type,
     items: hits.filter((h) => h.entity_type === type),
-  })).filter((g) => g.items.length > 0);
+  }));
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -166,12 +175,15 @@ export function CommandPalette() {
               autoFocus
               value={query}
               onValueChange={setQuery}
-              placeholder="搜索项目、踩坑（支持“锁”/“Go 内存”/别名）、ADR、收获或执行命令…"
+              placeholder="搜索项目、踩坑、决策、亮点、面试题（支持“锁”/“Go 内存”/别名）或执行命令…"
               className="h-11 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
             />
           </div>
 
           <Command.List className="max-h-96 overflow-y-auto p-1.5">
+            {backupError !== null && (
+              <div className="px-3 py-2 text-xs text-destructive">创建快照失败：{backupError}</div>
+            )}
             {error !== null && (
               <div className="px-3 py-2 text-xs text-destructive">检索失败：{error}</div>
             )}
@@ -237,14 +249,18 @@ export function CommandPalette() {
                 极速记一条踩坑{query.trim() !== "" ? `：“${query.trim()}”` : ""}
               </Command.Item>
               <Command.Item
+                disabled={createBackup.isPending}
                 onSelect={() => {
-                  setOpen(false);
-                  void createBackup.mutateAsync();
+                  setBackupError(null);
+                  createBackup.mutate(undefined, {
+                    onSuccess: () => setOpen(false),
+                    onError: (err) => setBackupError(toIpcError(err).message),
+                  });
                 }}
                 className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-xs aria-selected:bg-accent"
               >
                 <HardDriveDownload className="size-3.5 text-muted-foreground" />
-                立即创建快照备份
+                {createBackup.isPending ? "正在保存并创建快照…" : "立即创建快照备份"}
               </Command.Item>
               <Command.Item
                 onSelect={() => {

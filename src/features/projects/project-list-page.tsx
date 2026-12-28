@@ -123,7 +123,7 @@ export function ProjectListPage() {
               <List className="size-3.5" />
             </Button>
           </div>
-          <Button size="sm" onClick={() => setDialogOpen(true)}>
+          <Button size="sm" data-quick-create onClick={() => setDialogOpen(true)}>
             <Plus className="size-4" />
             完整新建
           </Button>

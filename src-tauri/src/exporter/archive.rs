@@ -14,6 +14,7 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 use crate::db::{DB_FILE_NAME, DbHandle};
 use crate::domain::{
     error::{AppError, AppResult},
+    interview::InterviewQuestionFilter,
     pitfall::PitfallFilter,
 };
 use crate::exporter::markdown::{
@@ -23,6 +24,7 @@ use crate::services::{
     asset_service::{ASSET_DIR_NAME, is_allowed_image_ext, is_safe_single_segment},
     decision_service::DecisionService,
     harvest_service::HarvestService,
+    interview_service::InterviewService,
     pitfall_service::PitfallService,
     project_service::ProjectService,
 };
@@ -51,6 +53,7 @@ pub struct ExportService {
     pitfalls: std::sync::Arc<PitfallService>,
     decisions: std::sync::Arc<DecisionService>,
     harvests: std::sync::Arc<HarvestService>,
+    interviews: std::sync::Arc<InterviewService>,
 }
 
 impl ExportService {
@@ -60,6 +63,7 @@ impl ExportService {
         pitfalls: std::sync::Arc<PitfallService>,
         decisions: std::sync::Arc<DecisionService>,
         harvests: std::sync::Arc<HarvestService>,
+        interviews: std::sync::Arc<InterviewService>,
     ) -> Self {
         Self {
             db,
@@ -67,6 +71,7 @@ impl ExportService {
             pitfalls,
             decisions,
             harvests,
+            interviews,
         }
     }
 
@@ -111,6 +116,7 @@ impl ExportService {
         let suffix = match mode {
             ExportMode::Archive => "archive",
             ExportMode::ResumeStar => "resume-star",
+            ExportMode::Interview => "interview",
         };
         let md_path = export_dir.join(format!("{dir_name}-{suffix}.md"));
         fs::write(&md_path, rendered.markdown.as_bytes())
@@ -273,9 +279,9 @@ impl ExportService {
 
             let data_dir = self.db.data_dir().to_path_buf();
             let warnings = self.db.replace_with(|backups, live_db| {
-                // 导入前先为现有主库留一份强备保护网（失败则中止导入）
+                // 恢复前的保护快照单独保存，保留迁移前快照配额。
                 if live_db.is_file() {
-                    backups.pre_migration(live_db)?;
+                    backups.manual(live_db)?;
                 }
                 backups.restore(&staged_db, live_db)?;
                 replace_assets_dir(&data_dir, &staged_assets).map_err(|err| {
@@ -307,6 +313,7 @@ impl ExportService {
                 "pitfall_skills": query_table_json(conn, "pitfall_skills")?,
                 "decisions": query_table_json(conn, "decisions")?,
                 "harvests": query_table_json(conn, "harvests")?,
+                "interview_questions": query_table_json(conn, "interview_questions")?,
                 "entity_links": query_table_json(conn, "entity_links")?,
             });
             serde_json::to_string_pretty(&dump)
@@ -329,12 +336,17 @@ impl ExportService {
         })?;
         let decisions = self.decisions.list_for_project(project_id)?;
         let harvests = self.harvests.list_for_project(project_id, None)?;
+        let questions = self.interviews.list(InterviewQuestionFilter {
+            project_id: project_id.to_owned(),
+            ..Default::default()
+        })?;
         Ok(ProjectExportBundle {
             project: card.project,
             skills: card.skills,
             pitfalls,
             decisions,
             harvests,
+            questions,
         })
     }
 }
@@ -510,13 +522,13 @@ mod tests {
     use zip::{ZipWriter, write::SimpleFileOptions};
 
     use super::{ExportService, validate_zip_entry_path};
-    use crate::db::DbHandle;
+    use crate::db::{DbHandle, backup::Slot};
     use crate::domain::{error::AppError, event::EventBus, project::CreateProjectInput};
     use crate::exporter::markdown::ExportMode;
     use crate::services::{
         asset_service::AssetService, decision_service::DecisionService,
-        harvest_service::HarvestService, pitfall_service::PitfallService,
-        project_service::ProjectService,
+        harvest_service::HarvestService, interview_service::InterviewService,
+        pitfall_service::PitfallService, project_service::ProjectService,
     };
 
     const PNG_BYTES: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 7, 7, 7];
@@ -541,7 +553,8 @@ mod tests {
         let projects = Arc::new(ProjectService::new(db.clone(), events.clone()));
         let pitfalls = Arc::new(PitfallService::new(db.clone(), events.clone()));
         let decisions = Arc::new(DecisionService::new(db.clone(), events.clone()));
-        let harvests = Arc::new(HarvestService::new(db.clone(), events));
+        let harvests = Arc::new(HarvestService::new(db.clone(), events.clone()));
+        let interviews = Arc::new(InterviewService::new(db.clone(), events));
         let assets = AssetService::new(db.clone());
         let exporter = ExportService::new(
             db.clone(),
@@ -549,6 +562,7 @@ mod tests {
             Arc::clone(&pitfalls),
             Arc::clone(&decisions),
             Arc::clone(&harvests),
+            Arc::clone(&interviews),
         );
 
         let img_rel = assets.save_image(PNG_BYTES, None).expect("save img");
@@ -564,10 +578,32 @@ mod tests {
                 &p1.id,
                 crate::domain::project::UpdateProjectInput {
                     overview_md: Some(format!("![img]({img_rel})")),
+                    architecture_md: Some("```mermaid\nflowchart LR\nA-->B\n```".into()),
                     ..Default::default()
                 },
             )
             .expect("update");
+        let pitfall = pitfalls
+            .create(crate::domain::pitfall::CreatePitfallInput {
+                project_id: Some(p1.id.clone()),
+                title: "归档测试难题".into(),
+                is_interview_focus: true,
+                verification_md: "单测通过".into(),
+                ..Default::default()
+            })
+            .expect("pitfall");
+        let star = pitfalls
+            .extract_star_harvest(&pitfall.id, None)
+            .expect("extract star");
+        let question = interviews
+            .create(crate::domain::interview::CreateInterviewQuestionInput {
+                project_id: p1.id.clone(),
+                question: "归档恢复后掌握度还在吗？".into(),
+                category: Some("可靠性".into()),
+                mastery_status: Some(crate::domain::interview::MasteryStatus::Mastered),
+                ..Default::default()
+            })
+            .expect("question");
 
         let zip_path = root.join("backup.zip");
         exporter.export_full_zip(&zip_path).expect("export zip");
@@ -579,11 +615,9 @@ mod tests {
 
         let json_path = root.join("dump.json");
         exporter.export_full_json(&json_path).expect("export json");
-        assert!(
-            fs::read_to_string(&json_path)
-                .expect("read")
-                .contains("原始项目")
-        );
+        let json_text = fs::read_to_string(&json_path).expect("read");
+        assert!(json_text.contains("原始项目"));
+        assert!(json_text.contains("归档恢复后掌握度还在吗？"));
 
         // 修改数据并删除本地图片，模拟误删后从 zip 完整恢复
         projects
@@ -595,6 +629,20 @@ mod tests {
         fs::remove_dir_all(root.join("data").join("assets")).expect("rm assets");
 
         let imported = exporter.import_full_zip(&zip_path).expect("import zip");
+        let backups = db.backups();
+        assert_eq!(
+            backups
+                .list(Slot::Manual)
+                .expect("protection snapshot")
+                .len(),
+            1
+        );
+        assert!(
+            backups
+                .list(Slot::PreMigration)
+                .expect("migration snapshots")
+                .is_empty()
+        );
         assert_eq!(imported.restored_assets, 1);
         let names: Vec<String> = projects
             .list()
@@ -604,6 +652,14 @@ mod tests {
             .collect();
         assert_eq!(names, ["原始项目"]);
         assert!(root.join("data").join(&img_rel).is_file());
+        let restored_q = interviews.get(&question.id).expect("restored question");
+        assert_eq!(
+            restored_q.mastery_status,
+            crate::domain::interview::MasteryStatus::Mastered
+        );
+        let restored_star = harvests.get(&star.id).expect("restored star");
+        assert_eq!(restored_star.sources.len(), 1);
+        assert_eq!(restored_star.sources[0].source_id, pitfall.id);
 
         // 构造含 zip-slip 条目的恶意包，必须拒绝
         let evil_zip = root.join("evil.zip");
@@ -621,6 +677,7 @@ mod tests {
 
         drop(exporter);
         drop(assets);
+        drop(interviews);
         drop(harvests);
         drop(decisions);
         drop(pitfalls);

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { Check, Copy, Download, FolderOutput } from "lucide-react";
-import type { ExportMode } from "@/bindings";
+import type { ExportMode, RenderedMarkdown } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -12,58 +12,58 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { toIpcError } from "@/lib/ipc";
+import { flushProjectEdits } from "@/stores/dirty";
 import { exportProjectMarkdown, previewProjectMarkdown } from "./api";
 
 interface ExportDialogProps {
   projectId: string;
   projectName: string;
-  open: boolean;
   onOpenChange: (open: boolean) => void;
 }
 
-/** 项目 Markdown 导出弹窗：完整档案 / 简历 STAR 模式切换、实时预览、复制与落盘。 */
-export function ExportDialog({ projectId, projectName, open, onOpenChange }: ExportDialogProps) {
+export function ExportDialog({ projectId, projectName, onOpenChange }: ExportDialogProps) {
   const [mode, setMode] = useState<ExportMode>("archive");
-  const [markdown, setMarkdown] = useState("");
-  const [assetCount, setAssetCount] = useState(0);
-  const [loading, setLoading] = useState(false);
+  const [preview, setPreview] = useState<{
+    projectId: string;
+    mode: ExportMode;
+    content: RenderedMarkdown;
+  } | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const ready = preview?.projectId === projectId && preview.mode === mode ? preview.content : null;
+  const assetCount = ready?.asset_refs.length ?? 0;
 
   useEffect(() => {
-    if (!open) {
-      return;
-    }
     let active = true;
-    setLoading(true);
+    setPreview(null);
+    setPreviewError(null);
+    setCopied(false);
     setError(null);
     setStatusMessage(null);
-    void previewProjectMarkdown(projectId, mode)
-      .then((res) => {
-        if (active) {
-          setMarkdown(res.markdown);
-          setAssetCount(res.asset_refs.length);
+    void flushProjectEdits(projectId)
+      .then(() => active ? previewProjectMarkdown(projectId, mode) : null)
+      .then((content) => {
+        if (active && content) {
+          setPreview({ projectId, mode, content });
         }
       })
       .catch((err: unknown) => {
         if (active) {
-          setError(toIpcError(err).message);
-        }
-      })
-      .finally(() => {
-        if (active) {
-          setLoading(false);
+          setPreviewError(toIpcError(err).message);
         }
       });
     return () => {
       active = false;
     };
-  }, [open, projectId, mode]);
+  }, [projectId, mode]);
 
   const copyToClipboard = async () => {
+    if (!ready) return;
     try {
-      await navigator.clipboard.writeText(markdown);
+      setError(null);
+      await navigator.clipboard.writeText(ready.markdown);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
@@ -72,9 +72,15 @@ export function ExportDialog({ projectId, projectName, open, onOpenChange }: Exp
   };
 
   const handleSaveFile = async () => {
+    if (!ready) return;
     try {
       setError(null);
-      const suffix = mode === "archive" ? "archive" : "resume-star";
+      const suffix =
+        mode === "archive"
+          ? "archive"
+          : mode === "resume_star"
+            ? "resume-star"
+            : "interview";
       const dest = await saveDialog({
         defaultPath: `${projectName}-${suffix}.md`,
         filters: [{ name: "Markdown", extensions: ["md"] }],
@@ -90,6 +96,7 @@ export function ExportDialog({ projectId, projectName, open, onOpenChange }: Exp
   };
 
   const handleSaveFolderWithAssets = async () => {
+    if (!ready) return;
     try {
       setError(null);
       const dir = await openDialog({ directory: true, multiple: false });
@@ -104,12 +111,12 @@ export function ExportDialog({ projectId, projectName, open, onOpenChange }: Exp
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open onOpenChange={onOpenChange}>
       <DialogContent className="max-w-3xl">
         <DialogHeader>
           <DialogTitle>导出 Markdown — {projectName}</DialogTitle>
           <DialogDescription>
-            支持完整档案复盘（含 YAML Frontmatter 与相对路径图片）或精炼简历 STAR 素材。
+            完整档案含全部记录与 YAML Frontmatter；简历素材侧重经历与 STAR；面试材料按 PRD A6 仅输出本项目重点内容。
           </DialogDescription>
         </DialogHeader>
 
@@ -133,6 +140,15 @@ export function ExportDialog({ projectId, projectName, open, onOpenChange }: Exp
             >
               简历 STAR 素材
             </button>
+            <button
+              type="button"
+              onClick={() => setMode("interview")}
+              className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                mode === "interview" ? "bg-background shadow-xs" : "text-muted-foreground"
+              }`}
+            >
+              面试材料
+            </button>
           </div>
           <span className="text-xs text-muted-foreground">
             {assetCount > 0 ? `引用 ${assetCount} 张本地图片` : "未引用本地图片"}
@@ -140,14 +156,14 @@ export function ExportDialog({ projectId, projectName, open, onOpenChange }: Exp
         </div>
 
         <pre className="max-h-96 overflow-auto rounded-lg border bg-muted/40 p-4 font-mono text-xs whitespace-pre-wrap">
-          {loading ? "正在生成预览…" : markdown}
+          {ready?.markdown ?? (previewError ? "无法生成预览" : "正在保存修改并生成预览…")}
         </pre>
 
-        {error !== null && <p className="text-xs text-destructive">{error}</p>}
+        {(previewError ?? error) && <p className="text-xs text-destructive">{previewError ?? error}</p>}
         {statusMessage !== null && <p className="text-xs text-emerald-600 dark:text-emerald-400">{statusMessage}</p>}
 
         <DialogFooter className="sm:justify-between">
-          <Button variant="outline" size="sm" onClick={() => void copyToClipboard()} disabled={loading}>
+          <Button variant="outline" size="sm" onClick={() => void copyToClipboard()} disabled={!ready}>
             {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
             {copied ? "已复制" : "复制 Markdown"}
           </Button>
@@ -157,13 +173,13 @@ export function ExportDialog({ projectId, projectName, open, onOpenChange }: Exp
                 variant="secondary"
                 size="sm"
                 onClick={() => void handleSaveFolderWithAssets()}
-                disabled={loading}
+                disabled={!ready}
               >
                 <FolderOutput className="size-3.5" />
                 导出目录（含图片）
               </Button>
             )}
-            <Button size="sm" onClick={() => void handleSaveFile()} disabled={loading}>
+            <Button size="sm" onClick={() => void handleSaveFile()} disabled={!ready}>
               <Download className="size-3.5" />
               导出 .md 文件
             </Button>

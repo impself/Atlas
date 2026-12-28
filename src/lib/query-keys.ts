@@ -28,6 +28,11 @@ export const queryKeys = {
     all: ["harvests"] as const,
     project: (projectId: string, kind?: string) => ["harvests", "project", projectId, kind ?? "all"] as const,
   },
+  interviews: {
+    all: ["interviews"] as const,
+    list: (filter: unknown) => ["interviews", "list", filter] as const,
+    detail: (id: string) => ["interviews", "detail", id] as const,
+  },
   search: {
     query: (q: string) => ["search", q] as const,
   },

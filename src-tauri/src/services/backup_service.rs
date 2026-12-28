@@ -35,11 +35,11 @@ impl BackupService {
         Ok(self.db.startup_warnings()?)
     }
 
-    /// 列出 `daily` 与 `pre-migration` 全部快照（各自新的在前）。
+    /// 列出所有槽位的快照，各自按时间倒序。
     pub fn list_snapshots(&self) -> AppResult<Vec<BackupSnapshotInfo>> {
         let backups = self.db.backups();
         let mut out = Vec::new();
-        for slot in [Slot::Daily, Slot::PreMigration] {
+        for slot in Slot::ALL {
             for path in backups.list(slot)? {
                 let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
                     continue;
@@ -63,10 +63,9 @@ impl BackupService {
         Ok(out)
     }
 
-    /// 立即在 `pre-migration` 槽位创建一份带秒级时间戳的手工保护快照。
     pub fn create_manual_snapshot(&self) -> AppResult<String> {
         let live_db = self.db.db_path();
-        let path = self.db.backups().pre_migration(&live_db)?;
+        let path = self.db.backups().manual(&live_db)?;
         let name = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -80,6 +79,7 @@ impl BackupService {
         let slot = match slot_name {
             "daily" => Slot::Daily,
             "pre-migration" => Slot::PreMigration,
+            "manual" => Slot::Manual,
             _ => return Err(AppError::Validation("未知的备份槽位".into())),
         };
         if !is_safe_single_segment(file_name) || !file_name.ends_with(".db") {
@@ -99,5 +99,75 @@ impl BackupService {
             .db
             .replace_with(|backups, live_db| backups.restore(&snapshot_path, live_db))?;
         Ok(warnings)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::BackupService;
+    use crate::{
+        db::{DbHandle, backup::Slot},
+        domain::{event::EventBus, project::CreateProjectInput},
+        services::project_service::ProjectService,
+    };
+
+    #[test]
+    fn manual_snapshots_keep_their_own_files_and_restore_without_affecting_older_slots() {
+        let root = std::env::temp_dir().join(format!("atlas-manual-{}", uuid::Uuid::new_v4()));
+        let db = DbHandle::open(&root).expect("open db");
+        let service = BackupService::new(db.clone());
+        let projects = ProjectService::new(db.clone(), EventBus::default());
+        let backups = db.backups();
+        let old_pre = backups
+            .pre_migration(&db.db_path())
+            .expect("legacy snapshot");
+        let daily_before = backups.list(Slot::Daily).expect("daily");
+
+        projects
+            .create(CreateProjectInput {
+                name: "手动快照资料".into(),
+                ..Default::default()
+            })
+            .expect("create first project");
+        let first = service.create_manual_snapshot().expect("first");
+        for _ in 0..5 {
+            service
+                .create_manual_snapshot()
+                .expect("another manual snapshot");
+        }
+        let listed = service.list_snapshots().expect("list");
+        assert_eq!(
+            listed.iter().filter(|snap| snap.slot == "manual").count(),
+            6
+        );
+        assert_eq!(backups.list(Slot::Daily).expect("daily"), daily_before);
+        assert_eq!(
+            backups.list(Slot::PreMigration).expect("pre-migration"),
+            std::slice::from_ref(&old_pre)
+        );
+
+        projects
+            .create(CreateProjectInput {
+                name: "手动快照之后添加".into(),
+                ..Default::default()
+            })
+            .expect("create second project");
+        service
+            .restore_snapshot("manual", &first)
+            .expect("restore manual");
+        let remaining = projects.list().expect("remaining projects");
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].name, "手动快照资料");
+        service
+            .restore_snapshot(
+                "pre-migration",
+                old_pre.file_name().unwrap().to_str().unwrap(),
+            )
+            .expect("restore older snapshot");
+        assert!(projects.list().expect("older projects").is_empty());
+        drop((service, projects, db));
+        fs::remove_dir_all(root).expect("clean up");
     }
 }

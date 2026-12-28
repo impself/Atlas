@@ -2,6 +2,7 @@ import type {
   DecisionStatus,
   EntityType,
   HarvestKind,
+  MasteryStatus,
   PitfallSeverity,
   PitfallStatus,
   SkillCategory,
@@ -65,8 +66,15 @@ export const ENTITY_TYPE_LABELS: Record<EntityType, string> = {
   project: "项目",
   pitfall: "踩坑",
   decision: "架构决策",
-  harvest: "收获",
+  harvest: "项目亮点",
   skill: "技术栈",
+  interview_question: "面试题",
+};
+
+export const MASTERY_STATUS_LABELS: Record<MasteryStatus, string> = {
+  todo: "待准备",
+  review: "需要复习",
+  mastered: "已掌握",
 };
 
 /** 简洁统一的原生下拉框样式，适配亮/暗双主题与键盘导航。 */

@@ -13,8 +13,9 @@ use crate::{
     services::{
         asset_service::AssetService, backup_service::BackupService,
         decision_service::DecisionService, harvest_service::HarvestService,
-        pitfall_service::PitfallService, project_service::ProjectService,
-        search_service::SearchService, skill_service::SkillService,
+        interview_service::InterviewService, pitfall_service::PitfallService,
+        project_service::ProjectService, search_service::SearchService,
+        skill_service::SkillService,
     },
 };
 
@@ -25,6 +26,7 @@ pub struct AppState {
     pub pitfalls: Arc<PitfallService>,
     pub decisions: Arc<DecisionService>,
     pub harvests: Arc<HarvestService>,
+    pub interviews: Arc<InterviewService>,
     pub search: SearchService,
     pub assets: AssetService,
     pub backups: BackupService,
@@ -41,7 +43,8 @@ impl AppState {
         let skills = SkillService::new(db.clone(), events.clone());
         let pitfalls = Arc::new(PitfallService::new(db.clone(), events.clone()));
         let decisions = Arc::new(DecisionService::new(db.clone(), events.clone()));
-        let harvests = Arc::new(HarvestService::new(db.clone(), events));
+        let harvests = Arc::new(HarvestService::new(db.clone(), events.clone()));
+        let interviews = Arc::new(InterviewService::new(db.clone(), events));
         let search = SearchService::new(db.clone());
         let assets = AssetService::new(db.clone());
         let backups = BackupService::new(db.clone());
@@ -51,6 +54,7 @@ impl AppState {
             Arc::clone(&pitfalls),
             Arc::clone(&decisions),
             Arc::clone(&harvests),
+            Arc::clone(&interviews),
         );
 
         Ok(Self {
@@ -59,6 +63,7 @@ impl AppState {
             pitfalls,
             decisions,
             harvests,
+            interviews,
             search,
             assets,
             backups,
@@ -114,6 +119,12 @@ fn ipc_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::harvest::list_harvests,
             commands::harvest::update_harvest,
             commands::harvest::delete_harvest,
+            // Interview questions
+            commands::interview::create_interview_question,
+            commands::interview::get_interview_question,
+            commands::interview::list_interview_questions,
+            commands::interview::update_interview_question,
+            commands::interview::delete_interview_question,
             // Search
             commands::search::search_global,
             commands::search::rebuild_search_index,

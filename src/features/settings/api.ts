@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { commands } from "@/bindings";
 import { callIpc } from "@/lib/ipc";
 import { queryKeys } from "@/lib/query-keys";
+import { flushAllDirty } from "@/stores/dirty";
 
 export function useBackups() {
   return useQuery({
@@ -34,7 +35,13 @@ export function useOrphanAssets() {
 export function useCreateManualBackup() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () => callIpc(() => commands.createManualBackup()),
+    mutationFn: async () => {
+      const [failure] = await flushAllDirty();
+      if (failure) {
+        throw failure.error;
+      }
+      return callIpc(() => commands.createManualBackup());
+    },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.backups.all }),
   });
 }

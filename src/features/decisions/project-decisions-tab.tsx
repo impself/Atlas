@@ -122,7 +122,7 @@ export function ProjectDecisionsTab({ projectId, initialDrawerId }: ProjectDecis
     }
     const next = { ...draft, ...partial };
     setDraft(next);
-    autoSave.schedule(activeDecision.id, next);
+    autoSave.schedule(activeDecision.id, next, projectId);
   };
 
   const submitQuick = async (event: FormEvent) => {
@@ -178,6 +178,7 @@ export function ProjectDecisionsTab({ projectId, initialDrawerId }: ProjectDecis
     <div className="flex flex-col gap-3">
       <form onSubmit={submitQuick} className="flex max-w-xl gap-2">
         <Input
+          data-quick-create
           value={quickTitle}
           onChange={(e) => setQuickTitle(e.target.value)}
           placeholder="记录一条架构决策（MADR）标题，回车新建…"

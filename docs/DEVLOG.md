@@ -204,3 +204,88 @@
   - 各编辑抽屉采用 `hydratedIdRef` 防止自动保存刷新缓存时重置用户正在输入的草稿，并实现 ESLint `react-hooks/exhaustive-deps` 零警告。
   - `zip 9` 的 `entry.name()` 返回 `Result<Cow<str>, ZipError>`；`rusqlite 0.43` 的 `stmt.column_names()` 直接返回迭代器。
 - **遗留说明**：Vite 单包体积约 1.38 MB（含 Tiptap/ProseMirror/lowlight 常见语言），本地桌面应用无网络加载瓶颈，后续按需再拆 chunk；真实项目数据人工 Dogfooding 与正式安装包（`pnpm tauri build`）待用户验收。
+
+## 2026-12-26 — D0：项目管理与个人知识库需求
+
+- [产品需求](./PRD.md) 与 [开发计划](./PLAN.md) 以当前四个项目页签和两种导出为基础，按项目管理与面试准备、独立知识库、项目与知识互联的顺序验收。
+- 保留 35 项既有完成记录及待验收的 Step 4.4a。下一项 A0.1 检查自动保存期间关窗、切换记录和重启后的正文。此次只修订文档。
+
+## 2026-12-26 — A0.1：Windows 桌面自动保存验证
+
+- **环境**：在 `e3655f7` 的应用代码上执行 `pnpm tauri build --debug --no-bundle --config '{"identifier":"com.atlas.autosave-a01-e3655f7"}'`，使用独立数据目录。通过 WebView2 输入和切换项目，由 Windows 发送原生关窗请求。执行 `node .atlas-a01.local/verify-close.mjs`，对照实际 SQLite 正文和重启后的编辑器内容。构建与测试执行均返回 0。
+- **防抖期间关窗**：开始输入后约 13ms 发出关闭请求，当时显示“待保存”。进程正常退出，数据库和重启后的正文均为 `A01-immediate`。
+- **写入期间关窗**：在隔离数据库用临时触发器延长真实写事务，显示“保存中”时请求关窗。发出关闭请求 120ms 后，进程仍在，库中还是上一版本；约 2.4 秒后进程正常退出，数据库和重启界面均显示 `A01-inflight`。本次观测未确认前端关闭处理是否等待了同一个保存任务。
+- **切换项目后退出**：连续编辑项目 A，直接通过侧栏切换到项目 B 并连续编辑后关窗。两个项目 ID 保持不变，数据库和重启界面分别保留 `A01-A-last` 与 `A01-B-last`。
+- **写入锁补充检查**：持有 SQLite 写入锁时界面提示 `database is locked`；释放写入锁后请求关闭，重启读回 `A01-saving`。写入锁一直存在时的关窗与重试留在 A0.2 验证。
+- **审阅位置**：[保存任务](../src/hooks/use-auto-save.ts#L51) 开始写入时从待处理队列取出任务；再次请求写入时，队列为空即可清除登记。现有 [关闭处理](../src/app/close-guard.ts#L48) 无法通过该登记取得正在执行的 Promise。以上桌面场景均保留了正文；下一项 A0.2 处理等待顺序与失败重试。
+
+## 2026-12-26 — A0.2：保存顺序、关窗等待与失败重试
+
+- [自动保存](../src/hooks/use-auto-save.ts) 按记录编号维护正在写入的任务，同一记录的后续操作等待前一次写入结束。写入成功时只清除该次登记；失败时保留尚未保存的最新内容。[关闭窗口](../src/app/close-guard.ts) 在失败时保留窗口，并提示处理原因后再次关闭即可重试。
+- **检查命令**：`pnpm typecheck`、`pnpm lint`、`pnpm tauri build --debug --no-bundle --config '{"identifier":"com.atlas.autosave-a02-e3655f7"}'`、`node .atlas-a02.local/verify-close.mjs` 和 `git diff --check` 均返回 0。原始输出保存在 `.atlas-a02.local/run-8.log`。
+- **顺序与关窗**：在独立库延长第一笔真实写入，期间继续输入并请求关窗。120ms 后进程仍在，数据库仍是上一版本；两笔事务按 `A02-inflight-first`、`A02-inflight-last` 顺序完成。进程正常退出，重启读回第二笔正文。
+- **失败与恢复**：外部连接持有真实 SQLite 写入锁，自动保存与关窗保存均失败。Windows 原生提示显示 `database is locked`，应用仍运行，数据库旧正文保持不变。关闭提示并释放写入锁，再次关窗保存成功，重启读回 `A02-retry`。
+- **回归验证**：输入后约 14ms 关闭，重启内容完整；直接切换两个项目并退出，重启后各项目保留自己的末次编辑。
+
+## 2026-12-27 — A0.3：提炼与导出读取最新内容
+
+- 保存登记记录草稿影响的项目。导出先等待当前项目和关联草稿写入，只在预览成功后允许复制、保存文件或导出含图目录。踩坑提炼也会等待目标项目的简介。切换导出模式时仅允许操作该模式生成的预览。
+- 隔离的 Windows 桌面验证：A0.2 构建中，项目编辑后立即打开导出，预览缺少新简介和新概览；A0.3 构建中两者均出现在预览。实际剪贴板、原生弹窗保存的 Markdown 文件及含图目录中的 Markdown 均与预览逐字符一致，导出的图片与输入图片逐字节一致。
+- 持有 SQLite 写入锁时，预览显示错误，复制与文件导出按钮禁用。释放锁并重新打开弹窗后可读到刚才输入的内容。踩坑和决策均在显示“待保存”时直接提炼，真实数据库中的两个 STAR 草稿以及简历预览均包含最新输入。
+- `pnpm lint`、`pnpm tauri build --debug --no-bundle --config '{"identifier":"com.atlas.a03-e3655f7"}'`（含 TypeScript 检查）、`node .atlas-a03.local/verify-export.mjs --baseline` 和 `node .atlas-a03.local/verify-export.mjs` 均返回 0。记录保存在 `.atlas-a03.local/baseline-final.log` 和 `.atlas-a03.local/run-7.log`。
+
+## 2026-12-27 — A0.4：手动快照独立保存
+
+- 手动备份先等待全部编辑写入；失败时不创建快照，并提示原因。新增 `backups/manual/`，独立于每日和迁移前的快照。设置页区分手动快照，三个位置均可恢复。
+- Windows 调试版验证：命令面板在 SQLite 写入锁未解除时提示失败，目录没有新增快照。释放锁并重试后，命令面板和设置页分别生成独立快照，实际数据库文件含各自最新简介。从设置恢复第一份快照，主库恢复第一份简介。已有自动快照未变化。
+- `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（59 项通过）、`pnpm lint`、带独立应用标识的 `pnpm tauri build --debug --no-bundle`、`node .atlas-a04.local/verify-backup.mjs` 均通过。Rust 测试覆盖 14/5 配额、六份手动备份及旧快照恢复。原始操作输出见 `.atlas-a04.local/baseline.log` 和 `.atlas-a04.local/run.log`。
+
+## 2026-12-27 — A0.5：快照引用的图片保护
+
+- 扫描和清理共用图片引用检查。检查当前库和所有保留快照，对快照使用只读连接；旧版库只检查已有的表。任何快照读取失败都会在删除图片前返回错误，并提示文件路径。
+- 新增真实 SQLite 与 PNG 文件测试。基线将三张图都判定为可清理；修订后仅删除未被引用的一张，手动快照和版本 1 快照引用的两张图均保留。恢复手动快照后正文引用一致，并从应用图片目录读回原始 PNG 字节。
+- `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 通过，`cargo test` 60 项通过。结果见 `.atlas-a05.local/baseline.log` 与 `.atlas-a05.local/cargo-test.log`。本步验证覆盖实际图片保存、快照和恢复服务；剪贴板粘贴的桌面验证仍随 A0.9 执行。
+
+## 2026-12-27 — A0.6：踩坑详情按记录编号读取
+
+- 列表只负责筛选和展示，编辑抽屉通过现有 `get_pitfall` 按编号独立读取。打开或关闭搜索结果时保留当前列表筛选。
+- Windows 调试版验证：基线在「已解决」筛选下创建了一条未解决记录，数据库有记录但未打开详情。当前版本在项目内及全局列表均可直接打开新记录；在「未解决」筛选下将记录改为已解决后，列表不再显示该记录，同时仍可在详情继续编辑并保存。全局搜索也成功打开被当前筛选隐藏的独立记录。
+- `pnpm lint`、带独立应用标识的 `pnpm tauri build --debug --no-bundle` 和 `node .atlas-a06.local/verify-pitfalls.mjs` 通过；结果见 `.atlas-a06.local/baseline.log`、`.atlas-a06.local/run.log`。
+
+## 2026-12-27 — A0.7：在当前页面新建
+
+- `Ctrl/Cmd + N` 调用当前页面的既有新建入口。在项目概览中转到同一项目的踩坑输入框；打开抽屉或弹窗时保留当前编辑。项目踩坑的新记录仍写入原项目。
+- Windows 调试版验证：原版会从项目概览退出到项目列表。新版覆盖项目新建弹窗、项目内和全局踩坑、决策、收获、技术输入焦点，并通过 SQLite 确认新踩坑所属项目。验证了 `Ctrl + \` 折叠与展开、`Ctrl + K` 打开目标记录、`Esc` 关闭并清除详情定位参数。
+- `pnpm lint`、带独立应用标识的 `pnpm tauri build --debug --no-bundle` 及快捷键操作通过。证据见 `.atlas-a07.local/baseline.log` 和 `.atlas-a07.local/run.log`。未验证 macOS 实际键盘。
+
+## 2026-12-27 — A0.8：搜索排序与万条记录测量
+
+- SQLite 对所有匹配记录按准确标题、标题命中词数量和各记录更新时间排序，再限制返回数量。页面按各类首条命中的顺序展示分组。基线在 240 条正文匹配记录后漏掉准确标题；修订后准确标题返回，时间更新的同名记录排在前面，重建索引前后结果一致。
+- Windows、Intel Core i7-14650HX、调试构建、10,000 条隔离测试记录。后端各 10 次，`Rust 锁`、`锁`、`Rust` 的中位数分别为 53.27、34.35、45.33ms；最大值分别为 67.84、37.39、49.98ms。组合查询在该样本上超过 50ms。正式构建仍需复测。
+- 同一规模的 WebView2 从接收输入到首条结果显示，各 5 次，中位数分别为 176.60、155.60、179.50ms，包含输入等待时间。三组查询均显示预期首条记录。
+- `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、常规 `cargo test`（61 项通过）、单独执行万条查询测量、`pnpm lint`、桌面调试构建和操作均通过。基线、查询测量及桌面结果见 `.atlas-a08.local/baseline.log`、`.atlas-a08.local/benchmark-final.log` 和 `.atlas-a08.local/desktop-search.log`。
+
+## 2026-12-27 — A0.9：两个真实项目的桌面验收
+
+- 资料来自 Atlas 开发与验证记录，以及本机 Yuanjian 仓库的 `docs/PROGRESS.md`、首次导入验收和 S1 审阅记录。通过实际桌面界面在独立库录入 Atlas、Yuanjian、5 条踩坑、2 条技术选择，并从 Atlas 的两条踩坑提炼 STAR 后补充已核实结果。
+- 通过 Windows 剪贴板粘贴真实桌面截图，关系与图片哈希一致。合并技术后用 SQLite 核对旧名进入别名列表、Atlas 技术绑定仍在；全局按项目与已解决状态组合筛选出 3 条记录。两份 Markdown 文件与各自预览一致。
+- 用设置页恢复手动快照，随后从该桌面应用调用实际 ZIP 导入命令，恢复两份项目资料及原始图片字节。重启核对 2 个项目、5 条踩坑、2 条决策、2 张 STAR 和编辑器内的截图。原生 ZIP 选档交互未计作通过。
+- ZIP 导入前的保护快照保存于手动目录，迁移前目录计数保持不变。全量 Rust 测试覆盖该规则以及数据库和资源恢复。 `pnpm verify`（61 项 Rust 测试通过）及 Windows 调试验收通过，见 `.atlas-a09.local/verify.log` 和 `.atlas-a09.local/final.log`。
+
+## 2026-12-27 — A0.10：Windows 正式构建
+
+- `pnpm verify` 和 `pnpm tauri build` 通过。生成 `src-tauri/target/release/bundle/msi/Atlas_0.1.0_x64_en-US.msi`（9.70 MiB）和 `src-tauri/target/release/bundle/nsis/Atlas_0.1.0_x64-setup.exe`（6.78 MiB），文件摘要见 `.atlas-a10.local/installer-sha256.log`。本次未安装或发布。
+- 同一份代码以独立应用标识构建正式可执行文件，验证 Windows 启动、10,000 条记录检索和正常退出。采用独立数据目录，未写入现有工作数据库。
+- 正式 Rust 构建万条记录测量：`Rust 锁` 后端中位数 17.47ms、最大值 20.61ms；`锁` 13.78ms、19.03ms；`Rust` 16.78ms、20.20ms。从输入到界面结果的三个中位数为 131.10、119.90、122.40ms，包含输入等待时间。原始记录见 `.atlas-a10.local/release-build.log`、`.atlas-a10.local/benchmark-release.log` 和 `.atlas-a10.local/release-smoke.log`。
+
+## 2026-12-27 — A1.1：项目面试资料的数据库字段
+
+- 新增迁移 `003_project_profile.sql`，为四项可选资料添加带空文本默认值的 Markdown 字段。保留迁移 001 和 002。
+- 测试先运行到版本 2，再保存项目、概览、技术及角色备注，最后升级到版本 3；验证原数据及关联保持不变，新字段均为空。格式检查与 Clippy 通过；`cargo test` 62 项通过。原始记录见 `.atlas-a11.local/cargo-test.log`。
+
+## 2026-12-28 — 阶段 A 完成（A1.2b–A6.6，除 A2.5 Mermaid 依赖待确认）
+
+- **迁移（`004`–`007`）**：`projects.architecture_md`、`pitfalls.(investigation_md, verification_md, is_interview_focus)`、`harvests.(evidence_md, resume_line, is_interview_focus)`、`interview_questions` 表与索引；升级测试覆盖 v3→v7 数据保留与项目删除级联清理面试题。
+- **后端与导出**：扩展 `ProjectService` / `PitfallService` / `DecisionService` / `HarvestService`，新增 `InterviewService` 与 `commands/interview.rs`；踩坑/决策提炼在同一事务内写入 `entity_links(relation_type = 'derived_from')`，`star_result_md` 留空由用户依据证据填写，删除来源后自动隐藏失效入口；`SearchService` 与 `SearchIndexer` 接入 `interview_question`；`asset_service` 兼容扫描 v1–v7 各版本新增 Markdown 列；`exporter/markdown.rs` 增加 `ExportMode::Interview`（严格按 PRD A6 顺序过滤重点条目与当前项目题目），`archive.rs` JSON/ZIP 完整覆盖面试题与来源关系。
+- **前端**：概览新增职责/30 秒/3 分钟/简历描述编辑与独立复制；`decisions` 页签更名为「技术方案与架构」并在上方挂载 `architecture_md`；踩坑详情重排五段正文并支持面试重点切换与筛选；`harvests` 更名为「项目亮点」支持证据、单条简历描述复制、重点标记与来源回跳；新增第五个页签「面试准备」（聚合材料 + 题库筛选 CRUD + 固定顺序本轮复习）；全局搜索支持面试题直达；导出弹窗新增「面试材料」。
+- **验证**：`pnpm verify` 全绿（`eslint` 0 错误 0 警告、`tsc --noEmit`、`vite build`、`cargo fmt --check`、`clippy -D warnings`、`cargo test` 65 passed / 1 ignored）；`A2.5` Mermaid 预览因需新增第三方依赖 `mermaid` 按规范留待人工确认后单独安装。

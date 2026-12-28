@@ -80,6 +80,11 @@ pub struct Project {
     pub summary: String,
     /// 概览正文，GFM Markdown 单一真源。
     pub overview_md: String,
+    pub responsibilities_md: String,
+    pub intro_short_md: String,
+    pub intro_long_md: String,
+    pub resume_md: String,
+    pub architecture_md: String,
     pub status: ProjectStatus,
     pub kind: ProjectKind,
     pub pinned: bool,
@@ -118,6 +123,16 @@ pub struct UpdateProjectInput {
     pub summary: Option<String>,
     #[serde(default)]
     pub overview_md: Option<String>,
+    #[serde(default)]
+    pub responsibilities_md: Option<String>,
+    #[serde(default)]
+    pub intro_short_md: Option<String>,
+    #[serde(default)]
+    pub intro_long_md: Option<String>,
+    #[serde(default)]
+    pub resume_md: Option<String>,
+    #[serde(default)]
+    pub architecture_md: Option<String>,
     #[serde(default)]
     pub status: Option<ProjectStatus>,
     #[serde(default)]
@@ -176,6 +191,7 @@ pub struct ProjectCard {
     pub pitfall_count: u32,
     pub decision_count: u32,
     pub harvest_count: u32,
+    pub interview_count: u32,
 }
 
 #[cfg(test)]

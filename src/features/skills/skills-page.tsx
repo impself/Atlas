@@ -203,6 +203,8 @@ export function SkillsPage() {
             ))}
           </select>
           <Input
+            aria-label="新技术名称"
+            data-quick-create
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             placeholder="新增技术栈…"

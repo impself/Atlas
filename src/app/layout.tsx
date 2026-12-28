@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from "react";
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { matchPath, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   Bug,
   FolderKanban,
@@ -63,16 +63,25 @@ export function AppShell() {
         toggleSidebar();
       } else if (event.key.toLowerCase() === "n" && (event.ctrlKey || event.metaKey)) {
         event.preventDefault();
-        if (location.pathname.startsWith("/pitfalls")) {
-          setCommandPaletteOpen(true);
-        } else {
-          navigate("/projects");
+        if (document.querySelector('[role="dialog"][data-state="open"]')) {
+          return;
+        }
+        const target = document.querySelector<HTMLElement>("main [data-quick-create]");
+        if (target instanceof HTMLButtonElement) {
+          target.click();
+        } else if (target) {
+          target.focus();
+        } else if (
+          matchPath("/projects/:projectId", location.pathname) &&
+          (new URLSearchParams(location.search).get("tab") ?? "overview") === "overview"
+        ) {
+          navigate("?tab=pitfalls", { state: { focusQuickCreate: true } });
         }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [location.pathname, navigate, setCommandPaletteOpen, toggleSidebar]);
+  }, [location.pathname, location.search, navigate, toggleSidebar]);
 
   const linkClass = ({ isActive }: { isActive: boolean }) =>
     cn(

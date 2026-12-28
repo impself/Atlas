@@ -1,4 +1,4 @@
-//! 收获与里程碑（含强类型 STAR 四列）领域模型。
+//! 收获与里程碑（含强类型 STAR 四列、证明材料、单条简历描述与来源追溯）领域模型。
 
 use serde::{Deserialize, Serialize};
 
@@ -30,7 +30,17 @@ impl HarvestKind {
     }
 }
 
-/// 收获记录。
+/// 亮点来源（从 `entity_links` 中的 `derived_from` 关系解析，来源被删除时自动省略）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct HarvestSource {
+    /// `"pitfall"` 或 `"decision"`。
+    pub source_type: String,
+    pub source_id: String,
+    pub title: String,
+    pub project_id: Option<String>,
+}
+
+/// 收获 / 项目亮点记录。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 pub struct Harvest {
     pub id: String,
@@ -42,6 +52,10 @@ pub struct Harvest {
     pub star_task_md: String,
     pub star_action_md: String,
     pub star_result_md: String,
+    pub evidence_md: String,
+    pub resume_line: String,
+    pub is_interview_focus: bool,
+    pub sources: Vec<HarvestSource>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -63,6 +77,12 @@ pub struct CreateHarvestInput {
     pub star_action_md: String,
     #[serde(default)]
     pub star_result_md: String,
+    #[serde(default)]
+    pub evidence_md: String,
+    #[serde(default)]
+    pub resume_line: String,
+    #[serde(default)]
+    pub is_interview_focus: bool,
 }
 
 /// 更新收获输入。
@@ -82,4 +102,10 @@ pub struct UpdateHarvestInput {
     pub star_action_md: Option<String>,
     #[serde(default)]
     pub star_result_md: Option<String>,
+    #[serde(default)]
+    pub evidence_md: Option<String>,
+    #[serde(default)]
+    pub resume_line: Option<String>,
+    #[serde(default)]
+    pub is_interview_focus: Option<bool>,
 }

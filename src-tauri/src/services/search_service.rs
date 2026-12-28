@@ -14,8 +14,9 @@ use crate::domain::error::AppResult;
 use crate::services::{
     decision_service::index_decision,
     harvest_service::index_harvest,
+    interview_service::index_all_interview_questions,
     pitfall_service::index_pitfall,
-    project_service::index_project,
+    project_service::index_all_projects,
     search_indexer::EntityType,
     skill_service::{index_skill, parse_aliases},
     unknown_db_value,
@@ -54,89 +55,27 @@ impl SearchService {
         if tokens.is_empty() {
             return Ok(Vec::new());
         }
-        let max_results = limit.unwrap_or(40).clamp(1, 200) as usize;
-        let fetch_limit = (max_results * 4).max(200) as i64;
-
-        let mut clauses = Vec::new();
-        let mut values: Vec<Value> = Vec::new();
-        for token in &tokens {
-            if token.chars().count() >= 3 {
-                clauses.push(
-                    "s.rowid IN (SELECT rowid FROM search_fts WHERE search_fts MATCH ?)".to_owned(),
-                );
-                values.push(Value::Text(escape_fts_phrase(token)));
-            } else {
-                let pattern = format!("%{}%", escape_like(token));
-                clauses
-                    .push("(s.title LIKE ? ESCAPE '\\' OR s.body LIKE ? ESCAPE '\\')".to_owned());
-                values.push(Value::Text(pattern.clone()));
-                values.push(Value::Text(pattern));
-            }
-        }
-        values.push(Value::Integer(fetch_limit));
-
-        let sql = format!(
-            "SELECT s.entity_type, s.entity_id, s.project_id, p.name AS project_name, s.title, s.body
-             FROM search_fts s
-             LEFT JOIN projects p ON p.id = s.project_id
-             WHERE {}
-             LIMIT ?",
-            clauses.join(" AND ")
-        );
-
-        let mut scored = self.db.with_conn(|conn| {
+        let (sql, values) = ranked_search_query(&tokens, query.trim(), limit.unwrap_or(40));
+        let lower_tokens: Vec<String> = tokens.iter().map(|token| token.to_lowercase()).collect();
+        self.db.with_conn(|conn| {
             let mut stmt = conn.prepare(&sql)?;
             let rows = stmt.query_map(params_from_iter(values), |row| {
                 let raw_type: String = row.get("entity_type")?;
                 let entity_type = parse_entity_type(&raw_type)
                     .ok_or_else(|| unknown_db_value("检索实体类型", &raw_type))?;
-                Ok((
+                let body: String = row.get("body")?;
+                Ok(SearchHit {
                     entity_type,
-                    row.get::<_, String>("entity_id")?,
-                    row.get::<_, Option<String>>("project_id")?,
-                    row.get::<_, Option<String>>("project_name")?,
-                    row.get::<_, String>("title")?,
-                    row.get::<_, String>("body")?,
-                ))
+                    entity_id: row.get("entity_id")?,
+                    project_id: row.get("project_id")?,
+                    project_name: row.get("project_name")?,
+                    title: row.get("title")?,
+                    snippet: build_snippet(&body, &lower_tokens),
+                    title_matched: row.get::<_, i64>("title_hits")? > 0,
+                })
             })?;
-
-            let lower_tokens: Vec<String> = tokens.iter().map(|t| t.to_lowercase()).collect();
-            let mut out = Vec::new();
-            for row in rows {
-                let (entity_type, entity_id, project_id, project_name, title, body) = row?;
-                let lower_title = title.to_lowercase();
-                let title_hits = lower_tokens
-                    .iter()
-                    .filter(|t| lower_title.contains(t.as_str()))
-                    .count();
-                let title_matched = title_hits > 0;
-                let snippet = build_snippet(&body, &lower_tokens);
-                out.push((
-                    title_hits,
-                    title_hits == lower_tokens.len(),
-                    SearchHit {
-                        entity_type,
-                        entity_id,
-                        project_id,
-                        project_name,
-                        title,
-                        snippet,
-                        title_matched,
-                    },
-                ));
-            }
-            Ok::<_, crate::domain::error::AppError>(out)
-        })?;
-
-        // 全部词命中标题优先，其次按标题命中数降序、类型权重、标题字典序稳定排序
-        scored.sort_by(|a, b| {
-            b.1.cmp(&a.1)
-                .then_with(|| b.0.cmp(&a.0))
-                .then_with(|| entity_rank(a.2.entity_type).cmp(&entity_rank(b.2.entity_type)))
-                .then_with(|| a.2.title.cmp(&b.2.title))
-        });
-        scored.truncate(max_results);
-        Ok(scored.into_iter().map(|(_, _, hit)| hit).collect())
+            Ok(rows.collect::<Result<_, _>>()?)
+        })
     }
 
     /// 在单个事务内清空并全量重建 `search_fts`（覆盖全部 5 类实体）。
@@ -144,46 +83,11 @@ impl SearchService {
         let count = self.db.with_conn(|conn| {
             let tx = conn.transaction()?;
             tx.execute("DELETE FROM search_fts", [])?;
-            let mut total: u32 = 0;
-
-            // 1. Projects
-            {
-                let mut stmt = tx.prepare(
-                    "SELECT id, name, summary, overview_md, status, kind, pinned, start_date,
-                            end_date, repo_url, local_repo_path, demo_url, created_at, updated_at
-                     FROM projects",
-                )?;
-                let projects = stmt
-                    .query_map([], |row| {
-                        Ok(crate::domain::project::Project {
-                            id: row.get("id")?,
-                            name: row.get("name")?,
-                            summary: row.get("summary")?,
-                            overview_md: row.get("overview_md")?,
-                            status: crate::domain::project::ProjectStatus::Idea,
-                            kind: crate::domain::project::ProjectKind::Personal,
-                            pinned: false,
-                            start_date: None,
-                            end_date: None,
-                            repo_url: None,
-                            local_repo_path: None,
-                            demo_url: None,
-                            created_at: String::new(),
-                            updated_at: String::new(),
-                        })
-                    })?
-                    .collect::<Result<Vec<_>, _>>()?;
-                for project in &projects {
-                    index_project(&tx, project)?;
-                    total += 1;
-                }
-            }
+            let mut total = index_all_projects(&tx)?;
 
             // 2. Skills（包含别名文本，保障搜索 "pg" 命中 "PostgreSQL"）
             {
-                let mut stmt = tx.prepare(
-                    "SELECT id, name, aliases_json FROM skills",
-                )?;
+                let mut stmt = tx.prepare("SELECT id, name, aliases_json FROM skills")?;
                 let skills = stmt
                     .query_map([], |row| {
                         let aliases_json: String = row.get("aliases_json")?;
@@ -208,7 +112,8 @@ impl SearchService {
             // 3. Pitfalls（复用 Pitfall 索引构造）
             {
                 let mut stmt = tx.prepare(
-                    "SELECT id, project_id, title, symptom_md, root_cause_md, solution_md, reference_url
+                    "SELECT id, project_id, title, symptom_md, investigation_md,
+                            root_cause_md, solution_md, verification_md, reference_url
                      FROM pitfalls",
                 )?;
                 let pitfalls = stmt
@@ -221,8 +126,11 @@ impl SearchService {
                             status: crate::domain::pitfall::PitfallStatus::Open,
                             severity: crate::domain::pitfall::PitfallSeverity::Medium,
                             symptom_md: row.get("symptom_md")?,
+                            investigation_md: row.get("investigation_md")?,
                             root_cause_md: row.get("root_cause_md")?,
                             solution_md: row.get("solution_md")?,
+                            verification_md: row.get("verification_md")?,
+                            is_interview_focus: false,
                             reference_url: row.get("reference_url")?,
                             resolved_at: None,
                             skills: Vec::new(),
@@ -258,7 +166,8 @@ impl SearchService {
             {
                 let mut stmt = tx.prepare(
                     "SELECT id, project_id, kind, title, content_md, star_situation_md,
-                            star_task_md, star_action_md, star_result_md, created_at, updated_at
+                            star_task_md, star_action_md, star_result_md,
+                            evidence_md, resume_line, is_interview_focus, created_at, updated_at
                      FROM harvests",
                 )?;
                 let harvests = stmt
@@ -270,6 +179,9 @@ impl SearchService {
                 }
             }
 
+            // 6. Interview questions（复用面试题服务索引规则）
+            total += index_all_interview_questions(&tx)?;
+
             tx.commit()?;
             Ok::<u32, crate::domain::error::AppError>(total)
         })?;
@@ -277,6 +189,60 @@ impl SearchService {
             indexed_count: count,
         })
     }
+}
+
+fn ranked_search_query(tokens: &[&str], query: &str, limit: u32) -> (String, Vec<Value>) {
+    const MATCH: &str = "(s.rowid IN (SELECT rowid FROM search_fts WHERE search_fts MATCH ?))";
+    const TITLE_LIKE: &str = "(s.title LIKE ? ESCAPE '\\')";
+    let mut title_hits = Vec::new();
+    let mut filters = Vec::new();
+    let mut fts_phrases = Vec::new();
+    let mut title_values = Vec::new();
+    let mut filter_values = Vec::new();
+    for token in tokens {
+        if token.chars().count() >= 3 {
+            let phrase = escape_fts_phrase(token);
+            title_hits.push(MATCH);
+            title_values.push(Value::Text(format!("title : {phrase}")));
+            fts_phrases.push(phrase);
+        } else {
+            let pattern = format!("%{}%", escape_like(token));
+            title_hits.push(TITLE_LIKE);
+            filters.push("(s.title LIKE ? ESCAPE '\\' OR s.body LIKE ? ESCAPE '\\')");
+            title_values.push(Value::Text(pattern.clone()));
+            filter_values.push(Value::Text(pattern.clone()));
+            filter_values.push(Value::Text(pattern));
+        }
+    }
+    if !fts_phrases.is_empty() {
+        filters.push("search_fts MATCH ?");
+        filter_values.push(Value::Text(fts_phrases.join(" AND ")));
+    }
+    // 排序需要覆盖所有命中记录，最后才限制返回数量。
+    let sql = format!(
+        "SELECT s.entity_type, s.entity_id, s.project_id, p.name AS project_name, s.title, s.body,
+                ({}) AS title_hits
+         FROM search_fts s
+         LEFT JOIN projects p ON p.id = s.project_id
+         WHERE {}
+         ORDER BY (s.title = ? COLLATE NOCASE) DESC, title_hits DESC,
+                  CASE s.entity_type
+                    WHEN 'project' THEN p.updated_at
+                    WHEN 'pitfall' THEN (SELECT updated_at FROM pitfalls WHERE id = s.entity_id)
+                    WHEN 'decision' THEN (SELECT updated_at FROM decisions WHERE id = s.entity_id)
+                    WHEN 'harvest' THEN (SELECT updated_at FROM harvests WHERE id = s.entity_id)
+                    WHEN 'skill' THEN (SELECT updated_at FROM skills WHERE id = s.entity_id)
+                    WHEN 'interview_question' THEN (SELECT updated_at FROM interview_questions WHERE id = s.entity_id)
+                  END DESC,
+                  s.title, s.entity_id
+         LIMIT ?",
+        title_hits.join(" + "),
+        filters.join(" AND "),
+    );
+    title_values.extend(filter_values);
+    title_values.push(Value::Text(query.to_owned()));
+    title_values.push(Value::Integer(i64::from(limit.clamp(1, 200))));
+    (sql, title_values)
 }
 
 fn escape_fts_phrase(token: &str) -> String {
@@ -301,18 +267,9 @@ fn parse_entity_type(value: &str) -> Option<EntityType> {
         "decision" => EntityType::Decision,
         "harvest" => EntityType::Harvest,
         "skill" => EntityType::Skill,
+        "interview_question" => EntityType::InterviewQuestion,
         _ => return None,
     })
-}
-
-const fn entity_rank(t: EntityType) -> u8 {
-    match t {
-        EntityType::Project => 0,
-        EntityType::Pitfall => 1,
-        EntityType::Decision => 2,
-        EntityType::Harvest => 3,
-        EntityType::Skill => 4,
-    }
 }
 
 /// 在正文里截取包含首个命中词的紧凑预览片段（按字符边界切片，绝不劈开 UTF-8）。
@@ -347,7 +304,7 @@ fn build_snippet(body: &str, lower_tokens: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, path::PathBuf};
+    use std::{fs, path::PathBuf, time::Instant};
 
     use super::SearchService;
     use crate::db::DbHandle;
@@ -359,6 +316,77 @@ mod tests {
         decision_service::DecisionService, pitfall_service::PitfallService,
         project_service::ProjectService, skill_service::SkillService,
     };
+
+    fn insert_search_fixture(db: &DbHandle, filler_count: u32) {
+        db.with_conn(|conn| {
+            let tx = conn.transaction()?;
+            tx.execute(
+                "WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n + 1 FROM seq WHERE n < ?1)
+                 INSERT INTO pitfalls (id, title, symptom_md, updated_at)
+                 SELECT printf('fixture-%05d', n), '排查记录 ' || n,
+                        'Rust 锁等待，比较读写延迟并记录复现条件。', '2026-12-25T10:00:00.000Z'
+                 FROM seq",
+                [filler_count],
+            )?;
+            tx.execute_batch(
+                "INSERT INTO pitfalls (id, title, updated_at) VALUES
+                    ('z-older', 'Rust 锁', '2026-12-25T09:00:00.000Z'),
+                    ('z-newest', 'Rust 锁', '2026-12-27T09:00:00.000Z'),
+                    ('z-partial', 'Rust 锁实验', '2026-12-28T09:00:00.000Z');
+                 INSERT INTO search_fts (entity_type, entity_id, title, body)
+                 SELECT 'pitfall', id, title, symptom_md FROM pitfalls ORDER BY id;",
+            )?;
+            tx.commit()?;
+            Ok::<_, AppError>(())
+        })
+        .expect("seed real sqlite records and index");
+    }
+
+    #[test]
+    fn title_and_update_time_rank_before_limit() {
+        let root = std::env::temp_dir().join(format!("atlas-rank-{}", uuid::Uuid::new_v4()));
+        let db = DbHandle::open(&root).expect("open");
+        insert_search_fixture(&db, 240);
+        let search = SearchService::new(db.clone());
+
+        let expected = ["z-newest", "z-older", "z-partial"];
+        for _ in 0..2 {
+            let hits = search.search("Rust 锁", Some(3)).expect("search");
+            let ids: Vec<&str> = hits.iter().map(|hit| hit.entity_id.as_str()).collect();
+            assert_eq!(ids, expected);
+            assert!(hits.iter().all(|hit| hit.title_matched));
+            search.rebuild_index().expect("rebuild index");
+        }
+        drop((search, db));
+        fs::remove_dir_all(root).expect("clean up");
+    }
+
+    #[test]
+    #[ignore = "本地万条记录耗时测量"]
+    fn measure_search_on_ten_thousand_rows() {
+        let root = std::env::temp_dir().join(format!("atlas-measure-{}", uuid::Uuid::new_v4()));
+        let db = DbHandle::open(&root).expect("open");
+        insert_search_fixture(&db, 9_997);
+        let search = SearchService::new(db.clone());
+
+        for query in ["Rust 锁", "锁", "Rust"] {
+            let mut milliseconds = Vec::new();
+            for _ in 0..10 {
+                let start = Instant::now();
+                let hits = search.search(query, None).expect("search");
+                milliseconds.push(start.elapsed().as_secs_f64() * 1000.0);
+                assert_eq!(hits.len(), 40);
+            }
+            milliseconds.sort_by(f64::total_cmp);
+            println!(
+                "{query}: 10,000 records; p50={:.2}ms max={:.2}ms",
+                (milliseconds[4] + milliseconds[5]) / 2.0,
+                milliseconds[9],
+            );
+        }
+        drop((search, db));
+        fs::remove_dir_all(root).expect("clean up");
+    }
 
     #[test]
     fn hybrid_search_handles_short_mixed_tokens_special_chars_aliases_and_rebuild() {
@@ -391,7 +419,7 @@ mod tests {
             .create(CreatePitfallInput {
                 project_id: Some(p.id.clone()),
                 title: "Go 内存泄漏排查".into(),
-                symptom_md: "error: \"foo_bar\" 进度 100%".into(),
+                symptom_md: r#"error: "foo_bar" 进度 100%，路径 C:\atlas"#.into(),
                 ..Default::default()
             })
             .expect("go pitfall");
@@ -417,6 +445,8 @@ mod tests {
         assert_eq!(search.search("Go 内存", None).expect("短长混合").len(), 1);
         assert_eq!(search.search("Rust 锁", None).expect("长短混合").len(), 1);
         assert_eq!(search.search("100%", None).expect("百分号").len(), 1);
+        assert_eq!(search.search("_", None).expect("下划线").len(), 1);
+        assert_eq!(search.search("\\", None).expect("反斜线").len(), 1);
         assert_eq!(
             search
                 .search(r#"error: "foo_bar""#, None)

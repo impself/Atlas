@@ -8,6 +8,14 @@ import {
 import { callIpc } from "@/lib/ipc";
 import { queryKeys } from "@/lib/query-keys";
 
+export function usePitfallDetail(id: string) {
+  return useQuery({
+    queryKey: queryKeys.pitfalls.detail(id),
+    queryFn: () => callIpc(() => commands.getPitfall(id)),
+    enabled: id !== "",
+  });
+}
+
 export function usePitfalls(filter: PitfallFilter) {
   return useQuery({
     queryKey: queryKeys.pitfalls.list(filter),

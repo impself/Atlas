@@ -271,7 +271,7 @@ export function SettingsPage() {
         <div>
           <h2 className="text-sm font-semibold">分级热备快照</h2>
           <p className="text-xs text-muted-foreground">
-            `daily` 每天一份保留最近 14 份；`pre-migration`（迁移前/手动）独立保留最近 5 份。恢复流程会自动排空连接池、清理 `-wal/-shm` 并原子替换主库。
+            每日快照保留最近 14 份，迁移前快照保留最近 5 份，手动快照单独保存。恢复流程会自动排空连接池、清理 `-wal/-shm` 并原子替换主库。
           </p>
         </div>
 
@@ -283,7 +283,7 @@ export function SettingsPage() {
               <li key={`${snap.slot}:${snap.file_name}`} className="flex items-center justify-between gap-3 px-3 py-2.5 text-xs">
                 <div className="flex min-w-0 items-center gap-2">
                   <Badge variant={snap.slot === "pre-migration" ? "default" : "secondary"}>
-                    {snap.slot}
+                    {snap.slot === "manual" ? "手动" : snap.slot}
                   </Badge>
                   <span className="truncate font-mono">{snap.file_name}</span>
                 </div>

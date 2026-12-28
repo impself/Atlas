@@ -670,3 +670,40 @@ capabilities 的 4 条权限：
 - **FTS5 子查询交集**：SQLite 不允许在同一查询块里对同一 FTS 表写两次 `MATCH`，所以多个 `>= 3` 字符 Token 改用 `s.rowid IN (SELECT rowid FROM search_fts WHERE search_fts MATCH ?)` 逐词取交集，并与 `< 3` 字符的转义 `LIKE ... ESCAPE '\'` 自由组合。
 - **魔数校验图片**：`AssetService::save_image` 不信任调用方传的扩展名，直接核对文件头魔数（PNG / JPEG / WebP / GIF），把伪装成 `.png` 的 `<svg>` XSS 载荷挡在落盘之前。
 - **zip-slip 与炸弹上限**：`ExportService::import_full_zip` 逐条校验归档路径不含 `..` / 盘符 / 绝对路径，只放行根目录 `atlas.db` 与单层 `assets/*.{png,jpg,jpeg,webp,gif}`，并用 `Read::take(max + 1)` 限制单文件与总解压体积。
+
+### 6.7 ⭐ 来源追溯与旧快照兼容扫描 — 阶段 A
+
+对应代码：`src-tauri/src/services/harvest_service.rs`、`src-tauri/src/services/asset_service.rs`
+
+- **稳健的来源关系**：踩坑/决策提炼亮点时在同一事务写入 `entity_links(relation_type = 'derived_from')`；查询时通过 `LEFT JOIN` 过滤掉已删除来源行，使“删除来源后保留亮点正文且自动移除失效入口”无需维护冗余状态。
+- **跨版本快照扫描**：清理孤儿图片时需同时扫描 `daily`/`pre-migration`/`manual` 中的历史快照，通过 `conn.column_exists` / `conn.table_exists` 按实际表结构拼接 SQL，避免旧版快照因缺少新列而报错。
+
+### 6.7 用枚举表达快照类别 — A0.4
+
+[Slot 与保留规则](../src-tauri/src/db/backup.rs#L19) 类似 TypeScript 的联合类型。加入 `Manual` 后，Rust 会检查每个 `match` 是否已经处理这种快照。`Option<usize>` 表示该类别有没有自动清理配额：`Some(14)` 保留 14 份，`None` 表示跳过自动清理。
+
+[`Backups::manual`](../src-tauri/src/db/backup.rs#L88) 与两种自动快照共用 SQLite 在线备份。正在使用的数据库可能将最新修改保存在 WAL 日志里，在线备份会读取一致的数据库视图并生成单个快照文件。[`BackupService::restore_snapshot`](../src-tauri/src/services/backup_service.rs#L78) 根据类别找到文件，再交给同一个恢复流程。
+
+[服务测试](../src-tauri/src/services/backup_service.rs#L117) 连续生成六份手动快照，核对自动快照仍在，并实际恢复手动快照和既有迁移前快照。
+
+### 6.8 读取旧快照时保护图片 — A0.5
+
+[`referenced_assets`](../src-tauri/src/services/asset_service.rs#L123) 把当前数据库与所有快照里的图片路径收进同一个 `HashSet`。它类似 TypeScript 的 `Set<string>`，同一图片出现在多份快照中时只保留一个路径。扫描和清理用同一个集合规则。
+
+[`collect_referenced_assets`](../src-tauri/src/services/asset_service.rs#L232) 接收 `&Connection` 和 `&mut HashSet<String>`。前者借用已有连接，后者允许把新路径补进同一个集合；函数返回后调用方仍拥有连接和集合。用只读方式打开快照由 SQLite 强制保证；遇到无法读取的快照时，错误会通过 `?` 返回，删除循环不会执行。
+
+### 6.9 先排完整候选，再限制数量 — A0.8
+
+[`ranked_search_query`](../src-tauri/src/services/search_service.rs) 只拼接固定的 SQL 结构。用户输入进入 `Value::Text`，通过占位符传给 SQLite；全文短语和短词匹配仍分别转义。可以把它理解为带参数的 TypeScript 函数：查询模板负责确定怎么查，参数负责提供查什么。
+
+SQLite 的 `ORDER BY` 在 `LIMIT` 之前执行。准确标题和更新时间参与同一次排序，因此位置靠后的准确命中也有机会排到前面。Rust 的 [`SearchService::search`](../src-tauri/src/services/search_service.rs#L52) 只为最终返回的记录提取正文预览。万条记录测量单独执行，常规业务测试校验顺序和重建结果。
+
+### 6.10 恢复前保护快照与错误传播 — A0.9
+
+[`ExportService::import_full_zip`](../src-tauri/src/exporter/archive.rs#L275) 把数据库替换步骤作为闭包交给 `DbHandle::replace_with`，类似 TypeScript 向资源管理函数传入回调。闭包记录要做的操作，连接池的排空和重开由调用方负责。创建保护快照时使用 `backups.manual(live_db)?`：备份失败，后续的替换操作不会执行；备份成功，保护文件进入手动目录。
+
+### 6.11 用下一条迁移给既有表增加字段 — A1.1
+
+[`migrations::all`](../src-tauri/src/db/migrations.rs#L12) 用 `include_str!` 在编译时读入 SQL 文件。应用运行时不依赖源码目录。新 SQL 加到列表末尾，对应新的数据库版本；旧迁移文件原样保留。
+
+[版本 3 迁移](../src-tauri/src/db/migrations/003_project_profile.sql#L1) 用 `NOT NULL DEFAULT ''` 为已有项目提供空文本。测试先用版本 2 创建项目及技术绑定，再执行迁移，直接查库确认新增列和原始关系同时存在。

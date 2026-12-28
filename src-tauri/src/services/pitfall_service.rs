@@ -20,13 +20,14 @@ use crate::domain::{
 };
 use crate::services::{
     clean_nullable,
-    harvest_service::insert_harvest_in_tx,
+    harvest_service::{insert_harvest_in_tx, link_harvest_source},
     search_indexer::{EntityType, SearchDoc, SearchIndexer},
     unknown_db_value,
 };
 
 const SELECT_SQL: &str = "SELECT f.id, f.project_id, p.name AS project_name, f.title, f.status, \
-                          f.severity, f.symptom_md, f.root_cause_md, f.solution_md, f.reference_url, \
+                          f.severity, f.symptom_md, f.investigation_md, f.root_cause_md, \
+                          f.solution_md, f.verification_md, f.is_interview_focus, f.reference_url, \
                           f.resolved_at, f.created_at, f.updated_at \
                           FROM pitfalls f LEFT JOIN projects p ON p.id = f.project_id";
 
@@ -56,9 +57,10 @@ impl PitfallService {
             let tx = conn.transaction()?;
             tx.execute(
                 "INSERT INTO pitfalls (
-                    id, project_id, title, status, severity, symptom_md, root_cause_md,
-                    solution_md, reference_url, resolved_at, created_at, updated_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)",
+                    id, project_id, title, status, severity, symptom_md, investigation_md,
+                    root_cause_md, solution_md, verification_md, is_interview_focus,
+                    reference_url, resolved_at, created_at, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14)",
                 params![
                     id,
                     project_id,
@@ -66,8 +68,11 @@ impl PitfallService {
                     status.as_str(),
                     input.severity.unwrap_or(PitfallSeverity::Medium).as_str(),
                     input.symptom_md,
+                    input.investigation_md,
                     input.root_cause_md,
                     input.solution_md,
+                    input.verification_md,
+                    input.is_interview_focus,
                     clean_nullable(input.reference_url),
                     resolved_at,
                     now,
@@ -116,6 +121,9 @@ impl PitfallService {
                         .to_owned(),
                 );
                 values.push(Value::Text(sid.to_owned()));
+            }
+            if filter.interview_focus_only {
+                clauses.push("f.is_interview_focus = 1".to_owned());
             }
 
             let where_sql = if clauses.is_empty() {
@@ -167,11 +175,20 @@ impl PitfallService {
             if let Some(v) = input.symptom_md {
                 pitfall.symptom_md = v;
             }
+            if let Some(v) = input.investigation_md {
+                pitfall.investigation_md = v;
+            }
             if let Some(v) = input.root_cause_md {
                 pitfall.root_cause_md = v;
             }
             if let Some(v) = input.solution_md {
                 pitfall.solution_md = v;
+            }
+            if let Some(v) = input.verification_md {
+                pitfall.verification_md = v;
+            }
+            if let Some(focus) = input.is_interview_focus {
+                pitfall.is_interview_focus = focus;
             }
             if input.reference_url.is_some() {
                 pitfall.reference_url = clean_nullable(input.reference_url);
@@ -181,17 +198,21 @@ impl PitfallService {
             tx.execute(
                 "UPDATE pitfalls SET
                     project_id = ?1, title = ?2, status = ?3, severity = ?4,
-                    symptom_md = ?5, root_cause_md = ?6, solution_md = ?7,
-                    reference_url = ?8, resolved_at = ?9, updated_at = ?10
-                 WHERE id = ?11",
+                    symptom_md = ?5, investigation_md = ?6, root_cause_md = ?7,
+                    solution_md = ?8, verification_md = ?9, is_interview_focus = ?10,
+                    reference_url = ?11, resolved_at = ?12, updated_at = ?13
+                 WHERE id = ?14",
                 params![
                     pitfall.project_id,
                     pitfall.title,
                     pitfall.status.as_str(),
                     pitfall.severity.as_str(),
                     pitfall.symptom_md,
+                    pitfall.investigation_md,
                     pitfall.root_cause_md,
                     pitfall.solution_md,
+                    pitfall.verification_md,
+                    pitfall.is_interview_focus,
                     pitfall.reference_url,
                     pitfall.resolved_at,
                     pitfall.updated_at,
@@ -264,10 +285,26 @@ impl PitfallService {
                 format!("{summary}\n\n在此过程中遇到「{}」。", pitfall.title)
             };
             let action = [
+                (!pitfall.investigation_md.trim().is_empty())
+                    .then(|| format!("**排查过程**\n{}", pitfall.investigation_md.trim())),
                 (!pitfall.root_cause_md.trim().is_empty())
                     .then(|| format!("**根因定位**\n{}", pitfall.root_cause_md.trim())),
                 (!pitfall.solution_md.trim().is_empty())
                     .then(|| format!("**解决方案**\n{}", pitfall.solution_md.trim())),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("\n\n");
+
+            let evidence = [
+                pitfall
+                    .reference_url
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(|url| format!("参考锚点：{url}")),
+                (!pitfall.verification_md.trim().is_empty())
+                    .then(|| format!("**验证结果**\n{}", pitfall.verification_md.trim())),
             ]
             .into_iter()
             .flatten()
@@ -284,13 +321,26 @@ impl PitfallService {
                 star_situation_md: situation,
                 star_task_md: pitfall.symptom_md,
                 star_action_md: action,
+                // 结果留空由用户依据证据填写，不得自动补写或虚构成果
                 star_result_md: String::new(),
+                evidence_md: evidence,
+                resume_line: String::new(),
+                is_interview_focus: pitfall.is_interview_focus,
+                sources: Vec::new(),
                 created_at: now.clone(),
                 updated_at: now,
             };
             insert_harvest_in_tx(&tx, &draft)?;
+            link_harvest_source(&tx, "pitfall", &pitfall.id, &draft.id)?;
             tx.commit()?;
-            Ok::<Harvest, AppError>(draft)
+            let mut loaded = draft;
+            loaded.sources.push(crate::domain::harvest::HarvestSource {
+                source_type: "pitfall".to_owned(),
+                source_id: pitfall.id,
+                title: pitfall.title,
+                project_id: pitfall.project_id,
+            });
+            Ok::<Harvest, AppError>(loaded)
         })?;
 
         self.events.publish(&DomainEvent::HarvestCreated {
@@ -303,8 +353,10 @@ impl PitfallService {
 pub(crate) fn index_pitfall(tx: &Transaction<'_>, pitfall: &Pitfall) -> AppResult<()> {
     let body = [
         pitfall.symptom_md.as_str(),
+        pitfall.investigation_md.as_str(),
         pitfall.root_cause_md.as_str(),
         pitfall.solution_md.as_str(),
+        pitfall.verification_md.as_str(),
         pitfall.reference_url.as_deref().unwrap_or(""),
     ]
     .into_iter()
@@ -418,8 +470,11 @@ fn row_to_pitfall(row: &Row<'_>) -> rusqlite::Result<Pitfall> {
         severity: PitfallSeverity::from_db(&severity)
             .ok_or_else(|| unknown_db_value("踩坑严重度", &severity))?,
         symptom_md: row.get("symptom_md")?,
+        investigation_md: row.get("investigation_md")?,
         root_cause_md: row.get("root_cause_md")?,
         solution_md: row.get("solution_md")?,
+        verification_md: row.get("verification_md")?,
+        is_interview_focus: row.get("is_interview_focus")?,
         reference_url: row.get("reference_url")?,
         resolved_at: row.get("resolved_at")?,
         skills: Vec::new(),
@@ -462,7 +517,7 @@ mod tests {
 
     #[test]
     fn quick_create_status_resolved_at_and_star_extraction() {
-        with_pitfall_env(|service, _| {
+        with_pitfall_env(|service, db| {
             let p = service
                 .create(CreatePitfallInput {
                     project_id: Some("p1".into()),
@@ -516,6 +571,20 @@ mod tests {
             assert_eq!(star.project_id, "p1");
             assert!(star.star_situation_md.contains("本地资产库"));
             assert!(star.star_action_md.contains("未清理旧 -wal/-shm"));
+            assert_eq!(star.star_result_md, "", "结果必须留空由用户依据证据填写");
+            assert_eq!(star.sources.len(), 1);
+            assert_eq!(star.sources[0].source_type, "pitfall");
+            assert_eq!(star.sources[0].source_id, p.id);
+
+            // 删除来源踩坑后，亮点正文保留且失效来源自动移除
+            service.delete(&p.id).expect("delete source");
+            let harvests = crate::services::harvest_service::HarvestService::new(
+                db.clone(),
+                crate::domain::event::EventBus::new(),
+            );
+            let surviving = harvests.get(&star.id).expect("harvest survives");
+            assert!(surviving.star_action_md.contains("未清理旧 -wal/-shm"));
+            assert!(surviving.sources.is_empty(), "失效来源应自动移除");
         });
     }
 

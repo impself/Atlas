@@ -76,8 +76,11 @@ pub struct Pitfall {
     pub status: PitfallStatus,
     pub severity: PitfallSeverity,
     pub symptom_md: String,
+    pub investigation_md: String,
     pub root_cause_md: String,
     pub solution_md: String,
+    pub verification_md: String,
+    pub is_interview_focus: bool,
     pub reference_url: Option<String>,
     pub resolved_at: Option<String>,
     pub skills: Vec<PitfallSkillRef>,
@@ -98,9 +101,15 @@ pub struct CreatePitfallInput {
     #[serde(default)]
     pub symptom_md: String,
     #[serde(default)]
+    pub investigation_md: String,
+    #[serde(default)]
     pub root_cause_md: String,
     #[serde(default)]
     pub solution_md: String,
+    #[serde(default)]
+    pub verification_md: String,
+    #[serde(default)]
+    pub is_interview_focus: bool,
     #[serde(default)]
     pub reference_url: Option<String>,
     #[serde(default)]
@@ -121,9 +130,15 @@ pub struct UpdatePitfallInput {
     #[serde(default)]
     pub symptom_md: Option<String>,
     #[serde(default)]
+    pub investigation_md: Option<String>,
+    #[serde(default)]
     pub root_cause_md: Option<String>,
     #[serde(default)]
     pub solution_md: Option<String>,
+    #[serde(default)]
+    pub verification_md: Option<String>,
+    #[serde(default)]
+    pub is_interview_focus: Option<bool>,
     #[serde(default)]
     pub reference_url: Option<String>,
     #[serde(default)]
@@ -143,4 +158,6 @@ pub struct PitfallFilter {
     pub status: Option<PitfallStatus>,
     #[serde(default)]
     pub severity: Option<PitfallSeverity>,
+    #[serde(default)]
+    pub interview_focus_only: bool,
 }

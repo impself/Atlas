@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ChevronDown, ChevronRight, ExternalLink, Sparkles, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, ExternalLink, Sparkles, Star, Trash2 } from "lucide-react";
 import type { Pitfall, PitfallSeverity, PitfallStatus } from "@/bindings";
 import { MarkdownEditor } from "@/components/editor/markdown-editor";
 import { SaveIndicator } from "@/components/save-indicator";
@@ -27,13 +27,14 @@ import { useProjects } from "@/features/projects/api";
 import { useSkills } from "@/features/skills/api";
 import { useAutoSave } from "@/hooks/use-auto-save";
 import { toIpcError } from "@/lib/ipc";
+import { useDirtyStore } from "@/stores/dirty";
 import {
   formatShortDate,
   PITFALL_SEVERITY_LABELS,
   PITFALL_STATUS_LABELS,
   SELECT_CLASS,
 } from "@/lib/labels";
-import { useDeletePitfall, useExtractStarFromPitfall, useUpdatePitfall } from "./api";
+import { useDeletePitfall, useExtractStarFromPitfall, usePitfallDetail, useUpdatePitfall } from "./api";
 
 interface PitfallDraft {
   title: string;
@@ -41,8 +42,11 @@ interface PitfallDraft {
   status: PitfallStatus;
   severity: PitfallSeverity;
   symptom_md: string;
+  investigation_md: string;
   root_cause_md: string;
   solution_md: string;
+  verification_md: string;
+  is_interview_focus: boolean;
   reference_url: string;
   skill_ids: string[];
 }
@@ -54,16 +58,18 @@ function toDraft(p: Pitfall): PitfallDraft {
     status: p.status,
     severity: p.severity,
     symptom_md: p.symptom_md,
+    investigation_md: p.investigation_md,
     root_cause_md: p.root_cause_md,
     solution_md: p.solution_md,
+    verification_md: p.verification_md,
+    is_interview_focus: p.is_interview_focus,
     reference_url: p.reference_url ?? "",
     skill_ids: p.skills.map((s) => s.skill_id),
   };
 }
 
 interface PitfallDrawerProps {
-  pitfall: Pitfall | null;
-  open: boolean;
+  pitfallId: string | null;
   onOpenChange: (open: boolean) => void;
   showProjectLink?: boolean;
 }
@@ -75,12 +81,13 @@ interface PitfallDrawerProps {
  * - 支持一键提炼为 STAR 收获草稿（无项目归属时弹窗选择目标项目）。
  */
 export function PitfallDrawer({
-  pitfall,
-  open,
+  pitfallId,
   onOpenChange,
   showProjectLink = false,
 }: PitfallDrawerProps) {
   const navigate = useNavigate();
+  const detail = usePitfallDetail(pitfallId ?? "");
+  const pitfall = detail.data ?? null;
   const skills = useSkills();
   const projects = useProjects();
   const updatePitfall = useUpdatePitfall();
@@ -88,8 +95,10 @@ export function PitfallDrawer({
   const extractStar = useExtractStarFromPitfall();
 
   const [draft, setDraft] = useState<PitfallDraft | null>(null);
+  const [showInvestigation, setShowInvestigation] = useState(true);
   const [showRootCause, setShowRootCause] = useState(true);
   const [showSolution, setShowSolution] = useState(true);
+  const [showVerification, setShowVerification] = useState(true);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [starDialogOpen, setStarDialogOpen] = useState(false);
   const [starTargetProject, setStarTargetProject] = useState("");
@@ -105,8 +114,11 @@ export function PitfallDrawer({
           status: payload.status,
           severity: payload.severity,
           symptom_md: payload.symptom_md,
+          investigation_md: payload.investigation_md,
           root_cause_md: payload.root_cause_md,
           solution_md: payload.solution_md,
+          verification_md: payload.verification_md,
+          is_interview_focus: payload.is_interview_focus,
           reference_url: payload.reference_url,
           skill_ids: payload.skill_ids,
         },
@@ -131,8 +143,10 @@ export function PitfallDrawer({
       hydratedIdRef.current = pitfall.id;
       const next = toDraft(pitfall);
       setDraft(next);
+      setShowInvestigation(next.status !== "open" || next.investigation_md.trim() !== "");
       setShowRootCause(next.status !== "open" || next.root_cause_md.trim() !== "");
       setShowSolution(next.status !== "open" || next.solution_md.trim() !== "");
+      setShowVerification(next.status === "solved" || next.verification_md.trim() !== "");
       setStarTargetProject(next.project_id);
       setActionError(null);
     }
@@ -144,7 +158,7 @@ export function PitfallDrawer({
     }
     const next = { ...draft, ...partial };
     setDraft(next);
-    autoSave.schedule(pitfall.id, next);
+    autoSave.schedule(pitfall.id, next, pitfall.project_id ?? null, next.project_id || null);
   };
 
   const toggleSkill = (skillId: string) => {
@@ -165,6 +179,10 @@ export function PitfallDrawer({
     try {
       setActionError(null);
       await autoSave.flushNow();
+      const projectId = targetProjectId ?? pitfall.project_id;
+      if (projectId) {
+        await useDirtyStore.getState().pending[`project:${projectId}`]?.flush();
+      }
       const harvest = await extractStar.mutateAsync({
         pitfallId: pitfall.id,
         targetProjectId,
@@ -192,9 +210,9 @@ export function PitfallDrawer({
 
   return (
     <>
-      <Sheet open={open && pitfall !== null && draft !== null} onOpenChange={onOpenChange}>
+      <Sheet open={pitfallId !== null} onOpenChange={onOpenChange}>
         <SheetContent className="max-w-2xl">
-          {pitfall && draft && (
+          {pitfall && draft && hydratedIdRef.current === pitfall.id ? (
             <>
               <SheetHeader>
                 <div className="flex items-center justify-between gap-2">
@@ -209,6 +227,17 @@ export function PitfallDrawer({
                   <SaveIndicator state={autoSave.saveState} error={autoSave.saveError} />
                 </div>
                 <SheetDescription className="flex flex-wrap items-center gap-2 pl-1">
+                  <Button
+                    type="button"
+                    variant={draft.is_interview_focus ? "secondary" : "outline"}
+                    size="xs"
+                    onClick={() => patch({ is_interview_focus: !draft.is_interview_focus })}
+                  >
+                    <Star
+                      className={`size-3 ${draft.is_interview_focus ? "fill-amber-400 text-amber-500" : ""}`}
+                    />
+                    {draft.is_interview_focus ? "已标为面试重点" : "标为面试重点"}
+                  </Button>
                   <span>创建于 {formatShortDate(pitfall.created_at)}</span>
                   {pitfall.resolved_at && <span>· 解决于 {formatShortDate(pitfall.resolved_at)}</span>}
                   {showProjectLink && pitfall.project_id && (
@@ -331,7 +360,7 @@ export function PitfallDrawer({
                 </div>
 
                 <section className="flex flex-col gap-1.5">
-                  <Label>现象与报错（支持直接粘贴截图）</Label>
+                  <Label>1. 现象与报错（支持直接粘贴截图）</Label>
                   <MarkdownEditor
                     docKey={`pitfall:${pitfall.id}:symptom`}
                     value={draft.symptom_md}
@@ -344,11 +373,34 @@ export function PitfallDrawer({
                 <section className="flex flex-col gap-1.5">
                   <button
                     type="button"
+                    onClick={() => setShowInvestigation((v) => !v)}
+                    className="flex w-fit items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+                  >
+                    {showInvestigation ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+                    2. 排查过程
+                    {!showInvestigation && draft.investigation_md.trim() === "" && (
+                      <span className="text-[11px] opacity-70">（记录尝试、观察与判断）</span>
+                    )}
+                  </button>
+                  {showInvestigation && (
+                    <MarkdownEditor
+                      docKey={`pitfall:${pitfall.id}:investigation`}
+                      value={draft.investigation_md}
+                      onChange={(investigation_md) => patch({ investigation_md })}
+                      placeholder="记录排查步骤、日志线索与排除的假设…"
+                      compact
+                    />
+                  )}
+                </section>
+
+                <section className="flex flex-col gap-1.5">
+                  <button
+                    type="button"
                     onClick={() => setShowRootCause((v) => !v)}
                     className="flex w-fit items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
                   >
                     {showRootCause ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-                    根因分析
+                    3. 根因分析
                     {!showRootCause && draft.root_cause_md.trim() === "" && (
                       <span className="text-[11px] opacity-70">（open 状态暂空，点击展开补充）</span>
                     )}
@@ -371,7 +423,7 @@ export function PitfallDrawer({
                     className="flex w-fit items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
                   >
                     {showSolution ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-                    解决方案
+                    4. 解决方案
                     {!showSolution && draft.solution_md.trim() === "" && (
                       <span className="text-[11px] opacity-70">（解决后补充）</span>
                     )}
@@ -382,6 +434,29 @@ export function PitfallDrawer({
                       value={draft.solution_md}
                       onChange={(solution_md) => patch({ solution_md })}
                       placeholder="修复步骤、代码片段或临时绕过方案…"
+                      compact
+                    />
+                  )}
+                </section>
+
+                <section className="flex flex-col gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowVerification((v) => !v)}
+                    className="flex w-fit items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+                  >
+                    {showVerification ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+                    5. 验证结果
+                    {!showVerification && draft.verification_md.trim() === "" && (
+                      <span className="text-[11px] opacity-70">（测试命令、输出、截图与适用条件）</span>
+                    )}
+                  </button>
+                  {showVerification && (
+                    <MarkdownEditor
+                      docKey={`pitfall:${pitfall.id}:verification`}
+                      value={draft.verification_md}
+                      onChange={(verification_md) => patch({ verification_md })}
+                      placeholder="记录验证命令、通过输出、截图或适用边界…"
                       compact
                     />
                   )}
@@ -421,6 +496,13 @@ export function PitfallDrawer({
                 </Button>
               </div>
             </>
+          ) : (
+            <SheetHeader>
+              <SheetTitle>踩坑详情</SheetTitle>
+              <SheetDescription>
+                {detail.isError ? toIpcError(detail.error).message : "正在加载记录…"}
+              </SheetDescription>
+            </SheetHeader>
           )}
         </SheetContent>
       </Sheet>

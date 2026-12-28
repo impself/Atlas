@@ -22,6 +22,9 @@ pub enum DomainEvent {
     HarvestCreated { id: String },
     HarvestUpdated { id: String },
     HarvestDeleted { id: String },
+    InterviewQuestionCreated { id: String },
+    InterviewQuestionUpdated { id: String },
+    InterviewQuestionDeleted { id: String },
 }
 
 type Subscriber = Arc<dyn Fn(&DomainEvent) + Send + Sync>;
@@ -89,6 +92,9 @@ mod tests {
                 | DomainEvent::HarvestCreated { id }
                 | DomainEvent::HarvestUpdated { id }
                 | DomainEvent::HarvestDeleted { id }
+                | DomainEvent::InterviewQuestionCreated { id }
+                | DomainEvent::InterviewQuestionUpdated { id }
+                | DomainEvent::InterviewQuestionDeleted { id }
                 | DomainEvent::SkillMerged { to_id: id, .. }) = event;
                 sink.lock().unwrap().push(id.clone());
             }

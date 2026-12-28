@@ -1,0 +1,4 @@
+ALTER TABLE projects ADD COLUMN responsibilities_md TEXT NOT NULL DEFAULT '';
+ALTER TABLE projects ADD COLUMN intro_short_md TEXT NOT NULL DEFAULT '';
+ALTER TABLE projects ADD COLUMN intro_long_md TEXT NOT NULL DEFAULT '';
+ALTER TABLE projects ADD COLUMN resume_md TEXT NOT NULL DEFAULT '';

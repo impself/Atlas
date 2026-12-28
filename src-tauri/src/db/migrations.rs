@@ -12,6 +12,11 @@ pub fn all() -> Migrations<'static> {
     Migrations::new(vec![
         M::up(include_str!("migrations/001_core_tables.sql")),
         M::up(include_str!("migrations/002_assets_and_fts.sql")),
+        M::up(include_str!("migrations/003_project_profile.sql")),
+        M::up(include_str!("migrations/004_project_architecture.sql")),
+        M::up(include_str!("migrations/005_pitfall_investigation.sql")),
+        M::up(include_str!("migrations/006_harvest_evidence.sql")),
+        M::up(include_str!("migrations/007_interview_questions.sql")),
     ])
 }
 
@@ -22,7 +27,7 @@ mod tests {
     use rusqlite_migration::SchemaVersion;
 
     /// 当前最新迁移的版本号，每新增一个迁移脚本就 +1。
-    const LATEST: usize = 2;
+    const LATEST: usize = 7;
 
     /// 每个测试独享一个内存库。
     /// rusqlite 内置的 SQLite 在编译期已默认开启外键（`SQLITE_DEFAULT_FOREIGN_KEYS=1`），
@@ -118,7 +123,98 @@ mod tests {
                 "demo_url",
                 "created_at",
                 "updated_at",
+                "responsibilities_md",
+                "intro_short_md",
+                "intro_long_md",
+                "resume_md",
+                "architecture_md",
             ]
+        );
+    }
+
+    #[test]
+    fn migrations_004_to_007_preserve_existing_data_and_cascade_questions() {
+        let mut conn = Connection::open_in_memory().expect("open");
+        conn.pragma_update(None, "foreign_keys", "ON")
+            .expect("foreign keys");
+        all().to_version(&mut conn, 3).expect("apply version 3");
+        conn.execute_batch(
+            "INSERT INTO projects (id, name, overview_md) VALUES ('p1', 'Atlas', '# 原概览');
+             INSERT INTO pitfalls (id, project_id, title, symptom_md) VALUES ('f1', 'p1', '锁等待', 'timeout');
+             INSERT INTO harvests (id, project_id, kind, title, content_md)
+               VALUES ('h1', 'p1', 'milestone', '首个版本', '完成 MVP');",
+        )
+        .expect("seed v3 data");
+
+        all().to_latest(&mut conn).expect("upgrade to v7");
+        assert_eq!(
+            scalar_list(
+                &conn,
+                "SELECT id FROM projects WHERE overview_md = '# 原概览' AND architecture_md = ''",
+            ),
+            ["p1"],
+        );
+        assert_eq!(
+            scalar_list(
+                &conn,
+                "SELECT id FROM pitfalls WHERE symptom_md = 'timeout' AND investigation_md = ''
+                 AND verification_md = '' AND is_interview_focus = 0",
+            ),
+            ["f1"],
+        );
+        assert_eq!(
+            scalar_list(
+                &conn,
+                "SELECT id FROM harvests WHERE kind = 'milestone' AND content_md = '完成 MVP'
+                 AND evidence_md = '' AND resume_line = '' AND is_interview_focus = 0",
+            ),
+            ["h1"],
+        );
+
+        exec(
+            &conn,
+            "INSERT INTO interview_questions (id, project_id, question) VALUES ('q1', 'p1', '为什么用 WAL？')",
+        )
+        .expect("insert question");
+        assert_eq!(count(&conn, "interview_questions"), 1);
+
+        exec(&conn, "DELETE FROM projects WHERE id = 'p1'").expect("delete project");
+        assert_eq!(
+            count(&conn, "interview_questions"),
+            0,
+            "项目删除应级联清理面试题"
+        );
+    }
+
+    #[test]
+    fn migration_003_preserves_project_profile_and_technology_links() {
+        let mut conn = Connection::open_in_memory().expect("open");
+        all().to_version(&mut conn, 2).expect("apply version 2");
+        conn.execute_batch(
+            "INSERT INTO projects (id, name, summary, overview_md)
+               VALUES ('p1', 'Atlas', '项目简介', '# 架构概览');
+             INSERT INTO skills (id, name) VALUES ('s1', 'Rust');
+             INSERT INTO project_skills (project_id, skill_id, role_note)
+               VALUES ('p1', 's1', '桌面后端');",
+        )
+        .expect("seed existing data");
+
+        all().to_latest(&mut conn).expect("apply version 3");
+        assert_eq!(
+            scalar_list(
+                &conn,
+                "SELECT id FROM projects WHERE name = 'Atlas' AND summary = '项目简介'
+                 AND overview_md = '# 架构概览' AND responsibilities_md = ''
+                 AND intro_short_md = '' AND intro_long_md = '' AND resume_md = ''",
+            ),
+            ["p1"],
+        );
+        assert_eq!(
+            scalar_list(
+                &conn,
+                "SELECT role_note FROM project_skills WHERE project_id = 'p1' AND skill_id = 's1'",
+            ),
+            ["桌面后端"],
         );
     }
 
@@ -414,7 +510,8 @@ mod tests {
 
     #[test]
     fn migration_002_adds_the_asset_tables_and_the_fts_table() {
-        let conn = migrated_db();
+        let mut conn = Connection::open_in_memory().expect("open in-memory sqlite");
+        all().to_version(&mut conn, 2).expect("apply migration 002");
         let objects = scalar_list(
             &conn,
             "SELECT name FROM sqlite_master

@@ -9,6 +9,7 @@ pub mod backup;
 pub mod decision;
 pub mod export;
 pub mod harvest;
+pub mod interview;
 pub mod pitfall;
 pub mod project;
 pub mod search;

@@ -4,6 +4,7 @@ pub mod decision;
 pub mod error;
 pub mod event;
 pub mod harvest;
+pub mod interview;
 pub mod pitfall;
 pub mod project;
 pub mod skill;

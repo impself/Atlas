@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { message } from "@tauri-apps/plugin-dialog";
 import { toIpcError } from "@/lib/ipc";
-import { flushAllDirty, useDirtyStore, type Flush } from "@/stores/dirty";
+import { flushAllDirty, useDirtyStore, type DirtyEntry } from "@/stores/dirty";
 
 const DIALOG_TITLE = "有修改未能保存";
 const MAX_FLUSH_ROUNDS = 5;
@@ -11,7 +11,7 @@ function showError(text: string): Promise<unknown> {
   return message(text, { title: DIALOG_TITLE, kind: "error" });
 }
 
-function hasNewDirtyEntries(snapshot: Record<string, Flush>): boolean {
+function hasNewDirtyEntries(snapshot: Record<string, DirtyEntry>): boolean {
   return Object.entries(useDirtyStore.getState().pending).some(
     ([id, flush]) => snapshot[id] !== flush,
   );
@@ -54,7 +54,7 @@ export function useCloseGuard(): void {
             const details = failures
               .map(({ id, error }) => `- ${id}: ${toIpcError(error).message}`)
               .join("\n");
-            await showError(`有 ${failures.length} 处修改未能保存，窗口没有关闭。\n${details}`);
+            await showError(`有 ${failures.length} 处修改未能保存，窗口没有关闭。请处理下方问题，再次关闭窗口即可重试。\n${details}`);
             return;
           }
           // 仅当保存期间未产生新增或更新的脏条目时，才安全销毁窗口

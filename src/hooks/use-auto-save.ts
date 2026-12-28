@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toIpcError } from "@/lib/ipc";
-import { useDirtyStore } from "@/stores/dirty";
+import { useDirtyStore, type Flush } from "@/stores/dirty";
 
 export type SaveState = "idle" | "dirty" | "saving" | "saved" | "error";
 
@@ -16,7 +16,11 @@ interface UseAutoSaveOptions<T> {
 interface PendingPayload<T> {
   entityId: string;
   payload: T;
+  flush: Flush;
 }
+
+// 切换页面后同一条记录可能由新的编辑器接管，写入顺序仍按记录编号维护。
+const savesInFlight = new Map<string, Promise<void>>();
 
 /**
  * 三层防丢自动保存 Hook（AGENTS.md 4.3）：
@@ -31,7 +35,6 @@ export function useAutoSave<T>({ dirtyKey, onSave, delayMs = 500 }: UseAutoSaveO
 
   const timersRef = useRef<Map<string, number>>(new Map());
   const pendingRef = useRef<Map<string, PendingPayload<T>>>(new Map());
-  const versionsRef = useRef<Map<string, number>>(new Map());
   const onSaveRef = useRef(onSave);
   const dirtyKeyRef = useRef(dirtyKey);
   const mountedRef = useRef(true);
@@ -51,50 +54,56 @@ export function useAutoSave<T>({ dirtyKey, onSave, delayMs = 500 }: UseAutoSaveO
   const executeFlush = useCallback(
     async (key: string): Promise<void> => {
       clearTimer(key);
+      let active = savesInFlight.get(key);
+      while (active) {
+        await active;
+        active = savesInFlight.get(key);
+      }
       const task = pendingRef.current.get(key);
       if (!task) {
-        useDirtyStore.getState().clear(key);
         return;
       }
-      const taskVersion = versionsRef.current.get(key) ?? 0;
+      clearTimer(key);
       pendingRef.current.delete(key);
+      if (useDirtyStore.getState().pending[key]?.flush !== task.flush) {
+        return;
+      }
       if (mountedRef.current && dirtyKeyRef.current === key) {
         setSaveState("saving");
         setSaveError(null);
       }
-      try {
-        await onSaveRef.current(task.entityId, task.payload);
-        // 仅当保存期间没有产生更新的修改时，才清除脏标记
-        if ((versionsRef.current.get(key) ?? 0) === taskVersion && !pendingRef.current.has(key)) {
-          useDirtyStore.getState().clear(key);
-          if (mountedRef.current && dirtyKeyRef.current === key) {
+      const saving = (async () => {
+        try {
+          await onSaveRef.current(task.entityId, task.payload);
+          useDirtyStore.getState().clear(key, task.flush);
+          if (!pendingRef.current.has(key) && mountedRef.current && dirtyKeyRef.current === key) {
             setSaveState("saved");
           }
+        } catch (err: unknown) {
+          if (useDirtyStore.getState().pending[key]?.flush === task.flush) {
+            pendingRef.current.set(key, task);
+          }
+          if (mountedRef.current && dirtyKeyRef.current === key) {
+            setSaveState("error");
+            setSaveError(toIpcError(err).message);
+          }
+          throw err;
         }
-      } catch (err: unknown) {
-        // 失败时把未保存数据放回 pending，供关窗重试或用户再次触发保存
-        if (!pendingRef.current.has(key)) {
-          pendingRef.current.set(key, task);
-        }
-        if (mountedRef.current && dirtyKeyRef.current === key) {
-          setSaveState("error");
-          setSaveError(toIpcError(err).message);
-        }
-        throw err;
-      }
+      })().finally(() => savesInFlight.delete(key));
+      savesInFlight.set(key, saving);
+      await saving;
     },
     [clearTimer],
   );
 
   const schedule = useCallback(
-    (entityId: string, payload: T) => {
+    (entityId: string, payload: T, ...projectIds: (string | null)[]) => {
       const key = dirtyKeyRef.current;
       clearTimer(key);
-      const nextVersion = (versionsRef.current.get(key) ?? 0) + 1;
-      versionsRef.current.set(key, nextVersion);
-      pendingRef.current.set(key, { entityId, payload });
+      const flush = () => executeFlush(key);
+      pendingRef.current.set(key, { entityId, payload, flush });
       // 每次产生新修改都注册新的函数引用，使 close-guard 能感知保存期间的新改动
-      useDirtyStore.getState().register(key, () => executeFlush(key));
+      useDirtyStore.getState().register(key, { flush, projectIds });
       if (mountedRef.current) {
         setSaveState("dirty");
         setSaveError(null);
@@ -121,8 +130,6 @@ export function useAutoSave<T>({ dirtyKey, onSave, delayMs = 500 }: UseAutoSaveO
         void executeFlush(prevKey).catch(() => {
           // 保留 error 供关窗守卫继续保护
         });
-      } else {
-        useDirtyStore.getState().clear(prevKey);
       }
       dirtyKeyRef.current = dirtyKey;
       setSaveState("idle");
@@ -133,23 +140,16 @@ export function useAutoSave<T>({ dirtyKey, onSave, delayMs = 500 }: UseAutoSaveO
   // 卸载时强制 flush 全部挂起键
   useEffect(() => {
     mountedRef.current = true;
-    const timers = timersRef.current;
     const pending = pendingRef.current;
     return () => {
       mountedRef.current = false;
-      const keys = new Set([...timers.keys(), ...pending.keys(), dirtyKeyRef.current]);
-      for (const key of keys) {
-        clearTimer(key);
-        if (pending.has(key)) {
-          void executeFlush(key).catch(() => {
-            // 失败条目保留在 pending 与 dirtyStore 中，等待关窗守卫拦截重试
-          });
-        } else {
-          useDirtyStore.getState().clear(key);
-        }
+      for (const key of pending.keys()) {
+        void executeFlush(key).catch(() => {
+          // 失败条目保留在 pending 与 dirtyStore 中，等待关窗守卫拦截重试
+        });
       }
     };
-  }, [clearTimer, executeFlush]);
+  }, [executeFlush]);
 
   return { schedule, flushNow, saveState, saveError };
 }

@@ -40,6 +40,11 @@ export const commands = {
 	listHarvests: (projectId: string, kind: HarvestKind | null, options?: InvokeOptions) => typedError<Harvest[], AppError>(__TAURI_INVOKE("list_harvests", { projectId, kind }, options)),
 	updateHarvest: (id: string, input: UpdateHarvestInput, options?: InvokeOptions) => typedError<Harvest, AppError>(__TAURI_INVOKE("update_harvest", { id, input }, options)),
 	deleteHarvest: (id: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("delete_harvest", { id }, options)),
+	createInterviewQuestion: (input: CreateInterviewQuestionInput, options?: InvokeOptions) => typedError<InterviewQuestion, AppError>(__TAURI_INVOKE("create_interview_question", { input }, options)),
+	getInterviewQuestion: (id: string, options?: InvokeOptions) => typedError<InterviewQuestion, AppError>(__TAURI_INVOKE("get_interview_question", { id }, options)),
+	listInterviewQuestions: (filter: InterviewQuestionFilter, options?: InvokeOptions) => typedError<InterviewQuestion[], AppError>(__TAURI_INVOKE("list_interview_questions", { filter }, options)),
+	updateInterviewQuestion: (id: string, input: UpdateInterviewQuestionInput, options?: InvokeOptions) => typedError<InterviewQuestion, AppError>(__TAURI_INVOKE("update_interview_question", { id, input }, options)),
+	deleteInterviewQuestion: (id: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("delete_interview_question", { id }, options)),
 	searchGlobal: (query: string, limit: number | null, options?: InvokeOptions) => typedError<SearchHit[], AppError>(__TAURI_INVOKE("search_global", { query, limit }, options)),
 	rebuildSearchIndex: (options?: InvokeOptions) => typedError<RebuildIndexResult, AppError>(__TAURI_INVOKE("rebuild_search_index", undefined, options)),
 	saveImageAsset: (bytes: number[], extHint: string | null, options?: InvokeOptions) => typedError<string, AppError>(__TAURI_INVOKE("save_image_asset", { bytes, extHint }, options)),
@@ -144,6 +149,19 @@ export type CreateHarvestInput = {
 	star_task_md?: string,
 	star_action_md?: string,
 	star_result_md?: string,
+	evidence_md?: string,
+	resume_line?: string,
+	is_interview_focus?: boolean,
+};
+
+/**  新建面试题输入（仅题目与所属项目必填，默认待准备）。 */
+export type CreateInterviewQuestionInput = {
+	project_id: string,
+	question: string,
+	category?: string | null,
+	answer_md?: string,
+	follow_up_md?: string,
+	mastery_status?: MasteryStatus | null,
 };
 
 /**  极速创建踩坑记录输入（仅标题必填）。 */
@@ -153,8 +171,11 @@ export type CreatePitfallInput = {
 	status?: PitfallStatus | null,
 	severity?: PitfallSeverity | null,
 	symptom_md?: string,
+	investigation_md?: string,
 	root_cause_md?: string,
 	solution_md?: string,
+	verification_md?: string,
+	is_interview_focus?: boolean,
 	reference_url?: string | null,
 	skill_ids?: string[],
 };
@@ -201,10 +222,10 @@ export type Decision = {
 export type DecisionStatus = "proposed" | "accepted" | "superseded";
 
 /**  可被检索的实体类型，取值与 `search_fts.entity_type` 一一对应。 */
-export type EntityType = "project" | "pitfall" | "decision" | "harvest" | "skill";
+export type EntityType = "project" | "pitfall" | "decision" | "harvest" | "skill" | "interview_question";
 
 /**  导出模式。 */
-export type ExportMode = "archive" | "resume_star";
+export type ExportMode = "archive" | "resume_star" | "interview";
 
 /**  项目导出结果。 */
 export type ExportProjectResult = {
@@ -212,7 +233,7 @@ export type ExportProjectResult = {
 	copied_assets: number,
 };
 
-/**  收获记录。 */
+/**  收获 / 项目亮点记录。 */
 export type Harvest = {
 	id: string,
 	project_id: string,
@@ -223,6 +244,10 @@ export type Harvest = {
 	star_task_md: string,
 	star_action_md: string,
 	star_result_md: string,
+	evidence_md: string,
+	resume_line: string,
+	is_interview_focus: boolean,
+	sources: HarvestSource[],
 	created_at: string,
 	updated_at: string,
 };
@@ -230,11 +255,43 @@ export type Harvest = {
 /**  收获类型。 */
 export type HarvestKind = "star" | "milestone" | "reflection";
 
+/**  亮点来源（从 `entity_links` 中的 `derived_from` 关系解析，来源被删除时自动省略）。 */
+export type HarvestSource = {
+	/**  `"pitfall"` 或 `"decision"`。 */
+	source_type: string,
+	source_id: string,
+	title: string,
+	project_id?: string | null,
+};
+
 /**  归档导入结果。 */
 export type ImportZipResult = {
 	restored_assets: number,
 	warnings: string[],
 };
+
+/**  项目面试题。 */
+export type InterviewQuestion = {
+	id: string,
+	project_id: string,
+	question: string,
+	category: string,
+	answer_md: string,
+	follow_up_md: string,
+	mastery_status: MasteryStatus,
+	created_at: string,
+	updated_at: string,
+};
+
+/**  面试题筛选条件（严格限定在单个项目范围内）。 */
+export type InterviewQuestionFilter = {
+	project_id: string,
+	category?: string | null,
+	mastery_status?: MasteryStatus | null,
+};
+
+/**  掌握情况。 */
+export type MasteryStatus = "todo" | "review" | "mastered";
 
 /**  未被任何 Markdown 字段引用的孤儿图片信息。 */
 export type OrphanAsset = {
@@ -258,8 +315,11 @@ export type Pitfall = {
 	status: PitfallStatus,
 	severity: PitfallSeverity,
 	symptom_md: string,
+	investigation_md: string,
 	root_cause_md: string,
 	solution_md: string,
+	verification_md: string,
+	is_interview_focus: boolean,
 	reference_url?: string | null,
 	resolved_at?: string | null,
 	skills: PitfallSkillRef[],
@@ -274,6 +334,7 @@ export type PitfallFilter = {
 	skill_id?: string | null,
 	status?: PitfallStatus | null,
 	severity?: PitfallSeverity | null,
+	interview_focus_only?: boolean,
 };
 
 /**  踩坑严重度。 */
@@ -297,6 +358,11 @@ export type Project = {
 	summary: string,
 	/**  概览正文，GFM Markdown 单一真源。 */
 	overview_md: string,
+	responsibilities_md: string,
+	intro_short_md: string,
+	intro_long_md: string,
+	resume_md: string,
+	architecture_md: string,
 	status: ProjectStatus,
 	kind: ProjectKind,
 	pinned: boolean,
@@ -318,6 +384,7 @@ export type ProjectCard = {
 	pitfall_count: number,
 	decision_count: number,
 	harvest_count: number,
+	interview_count: number,
 };
 
 /**  项目列表筛选条件。 */
@@ -440,6 +507,18 @@ export type UpdateHarvestInput = {
 	star_task_md?: string | null,
 	star_action_md?: string | null,
 	star_result_md?: string | null,
+	evidence_md?: string | null,
+	resume_line?: string | null,
+	is_interview_focus?: boolean | null,
+};
+
+/**  更新面试题输入。 */
+export type UpdateInterviewQuestionInput = {
+	question?: string | null,
+	category?: string | null,
+	answer_md?: string | null,
+	follow_up_md?: string | null,
+	mastery_status?: MasteryStatus | null,
 };
 
 /**  更新踩坑输入；`project_id` / `reference_url` 传空串 `""` 清空为 `NULL`。 */
@@ -449,8 +528,11 @@ export type UpdatePitfallInput = {
 	status?: PitfallStatus | null,
 	severity?: PitfallSeverity | null,
 	symptom_md?: string | null,
+	investigation_md?: string | null,
 	root_cause_md?: string | null,
 	solution_md?: string | null,
+	verification_md?: string | null,
+	is_interview_focus?: boolean | null,
 	reference_url?: string | null,
 	skill_ids?: string[] | null,
 };
@@ -460,6 +542,11 @@ export type UpdateProjectInput = {
 	name?: string | null,
 	summary?: string | null,
 	overview_md?: string | null,
+	responsibilities_md?: string | null,
+	intro_short_md?: string | null,
+	intro_long_md?: string | null,
+	resume_md?: string | null,
+	architecture_md?: string | null,
 	status?: ProjectStatus | null,
 	kind?: ProjectKind | null,
 	pinned?: boolean | null,

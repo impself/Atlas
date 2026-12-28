@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Plus } from "lucide-react";
+import { useLocation, useSearchParams } from "react-router-dom";
+import { Plus, Star } from "lucide-react";
 import type { PitfallStatus } from "@/bindings";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -26,7 +27,10 @@ interface ProjectPitfallsTabProps {
 }
 
 export function ProjectPitfallsTab({ projectId, initialDrawerId }: ProjectPitfallsTabProps) {
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [statusFilter, setStatusFilter] = useState<PitfallStatus | "">("");
+  const [focusOnly, setFocusOnly] = useState(false);
   const [quickTitle, setQuickTitle] = useState("");
   const [activeId, setActiveId] = useState<string | null>(initialDrawerId ?? null);
   const [error, setError] = useState<string | null>(null);
@@ -40,11 +44,10 @@ export function ProjectPitfallsTab({ projectId, initialDrawerId }: ProjectPitfal
   const pitfalls = usePitfalls({
     project_id: projectId,
     status: statusFilter === "" ? null : statusFilter,
+    interview_focus_only: focusOnly,
   });
   const createPitfall = useCreatePitfall();
   const updatePitfall = useUpdatePitfall();
-
-  const activePitfall = pitfalls.data?.find((item) => item.id === activeId) ?? null;
 
   const submitQuick = async (event: FormEvent) => {
     event.preventDefault();
@@ -70,6 +73,8 @@ export function ProjectPitfallsTab({ projectId, initialDrawerId }: ProjectPitfal
       <div className="flex flex-wrap items-center gap-2">
         <form onSubmit={submitQuick} className="flex min-w-64 flex-1 max-w-xl gap-2">
           <Input
+            autoFocus={location.state?.focusQuickCreate === true}
+            data-quick-create
             value={quickTitle}
             onChange={(e) => setQuickTitle(e.target.value)}
             placeholder="记下踩坑标题，回车 3 秒建立 open 单…"
@@ -92,6 +97,15 @@ export function ProjectPitfallsTab({ projectId, initialDrawerId }: ProjectPitfal
             </option>
           ))}
         </select>
+        <Button
+          type="button"
+          variant={focusOnly ? "secondary" : "outline"}
+          size="sm"
+          onClick={() => setFocusOnly((v) => !v)}
+        >
+          <Star className={`size-3.5 ${focusOnly ? "fill-amber-400 text-amber-500" : ""}`} />
+          面试重点
+        </Button>
       </div>
 
       {error !== null && <p className="text-xs text-destructive">{error}</p>}
@@ -109,7 +123,12 @@ export function ProjectPitfallsTab({ projectId, initialDrawerId }: ProjectPitfal
               onClick={() => setActiveId(item.id)}
               className="flex min-w-0 flex-1 flex-col gap-1 text-left"
             >
-              <span className="truncate text-sm font-medium">{item.title}</span>
+              <span className="inline-flex items-center gap-1.5 truncate text-sm font-medium">
+                {item.is_interview_focus && (
+                  <Star className="size-3.5 shrink-0 fill-amber-400 text-amber-500" />
+                )}
+                <span className="truncate">{item.title}</span>
+              </span>
               <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
                 <span>严重度：{PITFALL_SEVERITY_LABELS[item.severity]}</span>
                 {item.skills.map((s) => (
@@ -141,11 +160,15 @@ export function ProjectPitfallsTab({ projectId, initialDrawerId }: ProjectPitfal
       </ul>
 
       <PitfallDrawer
-        pitfall={activePitfall}
-        open={activeId !== null}
+        pitfallId={activeId}
         onOpenChange={(open) => {
           if (!open) {
             setActiveId(null);
+            if (searchParams.has("drawer")) {
+              const next = new URLSearchParams(searchParams);
+              next.delete("drawer");
+              setSearchParams(next, { replace: true });
+            }
           }
         }}
       />

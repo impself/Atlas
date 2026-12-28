@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Bug, Plus } from "lucide-react";
+import { Bug, Plus, Star } from "lucide-react";
 import type { PitfallSeverity, PitfallStatus } from "@/bindings";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -53,8 +53,6 @@ export function GlobalPitfallsPage() {
   const createPitfall = useCreatePitfall();
   const updatePitfall = useUpdatePitfall();
 
-  const activePitfall = pitfalls.data?.find((item) => item.id === activeId) ?? null;
-
   const submitQuick = async (event: FormEvent) => {
     event.preventDefault();
     const trimmed = quickTitle.trim();
@@ -90,6 +88,7 @@ export function GlobalPitfallsPage() {
       <div className="flex flex-wrap items-center gap-2">
         <form onSubmit={submitQuick} className="flex min-w-64 flex-1 max-w-md gap-2">
           <Input
+            data-quick-create
             value={quickTitle}
             onChange={(e) => setQuickTitle(e.target.value)}
             placeholder="极速记一条排错记录，回车即建…"
@@ -160,7 +159,12 @@ export function GlobalPitfallsPage() {
               onClick={() => setActiveId(item.id)}
               className="flex min-w-0 flex-1 flex-col gap-1 text-left"
             >
-              <span className="truncate text-sm font-medium">{item.title}</span>
+              <span className="inline-flex items-center gap-1.5 truncate text-sm font-medium">
+                {item.is_interview_focus && (
+                  <Star className="size-3.5 shrink-0 fill-amber-400 text-amber-500" />
+                )}
+                <span className="truncate">{item.title}</span>
+              </span>
               <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
                 <span>{item.project_name ?? "独立排错"}</span>
                 <span>· 严重度 {PITFALL_SEVERITY_LABELS[item.severity]}</span>
@@ -189,14 +193,15 @@ export function GlobalPitfallsPage() {
       </ul>
 
       <PitfallDrawer
-        pitfall={activePitfall}
-        open={activeId !== null}
+        pitfallId={activeId}
         showProjectLink
         onOpenChange={(open) => {
           if (!open) {
             setActiveId(null);
             if (searchParams.has("drawer")) {
-              setSearchParams({}, { replace: true });
+              const next = new URLSearchParams(searchParams);
+              next.delete("drawer");
+              setSearchParams(next, { replace: true });
             }
           }
         }}

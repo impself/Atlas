@@ -1,6 +1,6 @@
 //! 分级热备与安全恢复。
 //!
-//! 两个槽位互不挤占：`daily` 每天一份、保留最近 14 份；`pre-migration` 只在升级旧库前生成、保留最近 5 份。
+//! `daily` 每天一份，保留最近 14 份；`pre-migration` 只在升级旧库前生成，保留最近 5 份；`manual` 独立保存。
 //! 快照一律通过 SQLite 的在线备份接口生成，对正在使用的 WAL 数据库也能得到一致的副本。
 
 use std::{
@@ -21,22 +21,28 @@ pub enum Slot {
     Daily,
     /// 升级旧库前的强备。
     PreMigration,
+    /// 用户主动创建的快照。
+    Manual,
 }
 
 impl Slot {
+    pub const ALL: [Self; 3] = [Self::Manual, Self::Daily, Self::PreMigration];
+
     /// 槽位对应的目录名。
     pub fn dir_name(self) -> &'static str {
         match self {
             Self::Daily => "daily",
             Self::PreMigration => "pre-migration",
+            Self::Manual => "manual",
         }
     }
 
     /// 文件名含定宽时间戳，按名字排序即按时间排序，因此「保留最近 N 份」等价于「保留名字最大的 N 个」。
-    const fn keep(self) -> usize {
+    const fn keep(self) -> Option<usize> {
         match self {
-            Self::Daily => 14,
-            Self::PreMigration => 5,
+            Self::Daily => Some(14),
+            Self::PreMigration => Some(5),
+            Self::Manual => None,
         }
     }
 }
@@ -81,6 +87,14 @@ impl Backups {
         Ok(target)
     }
 
+    pub fn manual(&self, live_db: &Path) -> Result<PathBuf, DbError> {
+        let target = self
+            .slot_dir(Slot::Manual)
+            .join(snapshot_name(live_db, "%Y%m%d-%H%M%S%.9f"));
+        snapshot(live_db, &target)?;
+        Ok(target)
+    }
+
     /// 列出某槽位现有的快照，新的在前。
     pub fn list(&self, slot: Slot) -> Result<Vec<PathBuf>, DbError> {
         let dir = self.slot_dir(slot);
@@ -102,7 +116,10 @@ impl Backups {
 
     /// 只保留某槽位最近 `Slot::keep` 份快照。
     pub fn prune(&self, slot: Slot) -> Result<(), DbError> {
-        for stale in self.list(slot)?.into_iter().skip(slot.keep()) {
+        let Some(keep) = slot.keep() else {
+            return Ok(());
+        };
+        for stale in self.list(slot)?.into_iter().skip(keep) {
             fs::remove_file(stale)?;
         }
         Ok(())
