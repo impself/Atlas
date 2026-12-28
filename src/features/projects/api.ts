@@ -104,7 +104,10 @@ export function useUpdateProject() {
   return useMutation({
     mutationFn: ({ id, input }: { id: string; input: UpdateProjectInput }) =>
       updateProject(id, input),
-    onSuccess: (_, { id }) => {
+    onSuccess: (updated, { id }) => {
+      queryClient.setQueryData<ProjectCard>(queryKeys.projects.detail(id), (prev) =>
+        prev ? { ...prev, project: updated } : prev,
+      );
       void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.projects.detail(id) });
     },
@@ -115,7 +118,8 @@ export function useDeleteProject() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: deleteProject,
-    onSuccess: () => {
+    onSuccess: (_, id) => {
+      queryClient.removeQueries({ queryKey: queryKeys.projects.detail(id) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.pitfalls.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.skills.all });

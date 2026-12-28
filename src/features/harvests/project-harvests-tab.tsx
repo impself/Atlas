@@ -163,6 +163,7 @@ export function ProjectHarvestsTab({ projectId, initialDrawerId }: ProjectHarves
     }
     try {
       await deleteHarvest.mutateAsync(activeHarvest.id);
+      autoSave.cancel();
       setConfirmDelete(false);
       setActiveId(null);
     } catch (err: unknown) {
@@ -277,7 +278,7 @@ export function ProjectHarvestsTab({ projectId, initialDrawerId }: ProjectHarves
       </ul>
 
       <Sheet
-        open={activeHarvest !== null && draft !== null}
+        open={activeHarvest !== null}
         onOpenChange={(open) => {
           if (!open) {
             setActiveId(null);
@@ -285,7 +286,7 @@ export function ProjectHarvestsTab({ projectId, initialDrawerId }: ProjectHarves
         }}
       >
         <SheetContent className="max-w-2xl">
-          {activeHarvest && draft && (
+          {activeHarvest && draft && hydratedIdRef.current === activeHarvest.id && (
             <>
               <SheetHeader>
                 <div className="flex items-center justify-between gap-2">
@@ -361,6 +362,7 @@ export function ProjectHarvestsTab({ projectId, initialDrawerId }: ProjectHarves
                     <div className="flex items-center gap-1">
                       <HarvestAiButton
                         harvestId={activeHarvest.id}
+                        onBeforeRun={() => autoSave.flushNow()}
                         onPickLine={(line) => patch({ resume_line: line })}
                       />
                       <Button

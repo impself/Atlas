@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   commands,
   type CreateHarvestInput,
+  type Harvest,
   type HarvestKind,
   type UpdateHarvestInput,
 } from "@/bindings";
@@ -32,7 +33,14 @@ export function useUpdateHarvest() {
   return useMutation({
     mutationFn: ({ id, input }: { id: string; input: UpdateHarvestInput }) =>
       callIpc(() => commands.updateHarvest(id, input)),
-    onSuccess: () => {
+    onSuccess: (updated) => {
+      queryClient.setQueriesData<Harvest[]>(
+        { queryKey: queryKeys.harvests.all },
+        (prev) =>
+          Array.isArray(prev)
+            ? prev.map((item) => (item.id === updated.id ? updated : item))
+            : prev,
+      );
       void queryClient.invalidateQueries({ queryKey: queryKeys.harvests.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
     },

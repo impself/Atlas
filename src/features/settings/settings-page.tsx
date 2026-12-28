@@ -19,7 +19,9 @@ import { AiSettingsCard } from "@/features/ai/ai-settings-card";
 import { callIpc, toIpcError } from "@/lib/ipc";
 import { formatBytes, formatShortDate } from "@/lib/labels";
 import { useUiStore, type ThemeMode } from "@/stores/ui";
+import { useDirtyStore } from "@/stores/dirty";
 import {
+  prepareForDatabaseReplace,
   useBackups,
   useCleanupOrphans,
   useCreateManualBackup,
@@ -83,7 +85,12 @@ export function SettingsPage() {
       return;
     }
     try {
+      setBusy(true);
       setError(null);
+      const ready = await prepareForDatabaseReplace("恢复快照");
+      if (!ready) {
+        return;
+      }
       const resultWarnings = await restoreBackup.mutateAsync({
         slot: restoreTarget.slot,
         fileName: restoreTarget.file_name,
@@ -96,6 +103,8 @@ export function SettingsPage() {
       );
     } catch (err: unknown) {
       setError(toIpcError(err).message);
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -121,9 +130,16 @@ export function SettingsPage() {
       if (typeof picked !== "string") {
         return "已取消导入。";
       }
+      const ready = await prepareForDatabaseReplace("导入归档");
+      if (!ready) {
+        return "已取消导入。";
+      }
       const res = await callIpc(() => commands.importFullZip(picked));
-      await queryClient.invalidateQueries();
-      return `已安全导入归档，恢复图片 ${res.restored_assets} 张。`;
+      useDirtyStore.getState().discardAll();
+      await queryClient.resetQueries();
+      return res.warnings.length === 0
+        ? `已安全导入归档，恢复图片 ${res.restored_assets} 张。`
+        : `已安全导入归档，恢复图片 ${res.restored_assets} 张（提示：${res.warnings.join("；")}）。`;
     });
 
   const handleExportJson = () =>

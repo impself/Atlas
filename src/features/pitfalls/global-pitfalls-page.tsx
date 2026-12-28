@@ -185,7 +185,10 @@ export function GlobalPitfallsPage() {
               variant="ghost"
               size="xs"
               onClick={() =>
-                updatePitfall.mutate({ id: item.id, input: { status: NEXT_STATUS[item.status] } })
+                updatePitfall.mutate(
+                  { id: item.id, input: { status: NEXT_STATUS[item.status] } },
+                  { onError: (err) => setError(toIpcError(err).message) },
+                )
               }
             >
               <Badge variant={item.status === "solved" ? "default" : "secondary"}>

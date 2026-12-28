@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   commands,
   type CreateSkillInput,
+  type SkillEvidence,
   type UpdateSkillInput,
 } from "@/bindings";
 import { callIpc } from "@/lib/ipc";
@@ -41,7 +42,12 @@ export function useUpdateSkill() {
   return useMutation({
     mutationFn: ({ id, input }: { id: string; input: UpdateSkillInput }) =>
       callIpc(() => commands.updateSkill(id, input)),
-    onSuccess: () => invalidateSkillGraph(queryClient),
+    onSuccess: (updated) => {
+      queryClient.setQueryData<SkillEvidence>(queryKeys.skills.evidence(updated.id), (prev) =>
+        prev ? { ...prev, skill: updated } : prev,
+      );
+      invalidateSkillGraph(queryClient);
+    },
   });
 }
 
@@ -49,7 +55,10 @@ export function useDeleteSkill() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => callIpc(() => commands.deleteSkill(id)),
-    onSuccess: () => invalidateSkillGraph(queryClient),
+    onSuccess: (_, id) => {
+      queryClient.removeQueries({ queryKey: queryKeys.skills.evidence(id) });
+      invalidateSkillGraph(queryClient);
+    },
   });
 }
 

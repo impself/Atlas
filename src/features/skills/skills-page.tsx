@@ -282,7 +282,7 @@ export function SkillsPage() {
         }}
       >
         <SheetContent className="max-w-xl">
-          {evidence.data && (
+          {evidence.data && hydratedIdRef.current === evidence.data.skill.id && (
             <>
               <SheetHeader>
                 <SheetTitle>{evidence.data.skill.name}</SheetTitle>

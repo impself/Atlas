@@ -26,22 +26,33 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { SpotlightItem } from "@/components/ui/spotlight-card";
 import { useSkills } from "@/features/skills/api";
 import { toIpcError } from "@/lib/ipc";
-import { formatShortDate, SELECT_CLASS } from "@/lib/labels";
+import { cn } from "@/lib/utils";
+import { formatShortDate } from "@/lib/labels";
 import { useCreateProject, useProjectCards, useUpdateProject } from "./api";
 import { ImportFolderDialog } from "./import-folder-dialog";
 import { PROJECT_KIND_LABELS, PROJECT_STATUS_LABELS } from "./project-labels";
 
 type ViewMode = "grid" | "list";
 
+/** 下拉组件不允许空字符串取值，用它表示「不限」。 */
+const ALL = "all";
+
 /** 项目档案列表页：卡片网格/紧凑列表切换、多维筛选栏、置顶管理与极速新建。 */
 export function ProjectListPage() {
   const [view, setView] = useState<ViewMode>("grid");
-  const [statusFilter, setStatusFilter] = useState<ProjectStatus | "">("");
-  const [kindFilter, setKindFilter] = useState<ProjectKind | "">("");
-  const [skillFilter, setSkillFilter] = useState<string>("");
+  const [statusFilter, setStatusFilter] = useState<ProjectStatus | typeof ALL>(ALL);
+  const [kindFilter, setKindFilter] = useState<ProjectKind | typeof ALL>(ALL);
+  const [skillFilter, setSkillFilter] = useState<string>(ALL);
   const [sort, setSort] = useState<ProjectSort>("updated_desc");
   const [quickName, setQuickName] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -55,9 +66,9 @@ export function ProjectListPage() {
 
   const skills = useSkills();
   const cards = useProjectCards({
-    status: statusFilter === "" ? null : statusFilter,
-    kind: kindFilter === "" ? null : kindFilter,
-    skill_id: skillFilter === "" ? null : skillFilter,
+    status: statusFilter === ALL ? null : statusFilter,
+    kind: kindFilter === ALL ? null : kindFilter,
+    skill_id: skillFilter === ALL ? null : skillFilter,
     sort,
   });
   const createProject = useCreateProject();
@@ -100,7 +111,13 @@ export function ProjectListPage() {
     }
   };
 
-  const hasFilters = statusFilter !== "" || kindFilter !== "" || skillFilter !== "";
+  const hasFilters = statusFilter !== ALL || kindFilter !== ALL || skillFilter !== ALL;
+
+  const clearFilters = () => {
+    setStatusFilter(ALL);
+    setKindFilter(ALL);
+    setSkillFilter(ALL);
+  };
 
   return (
     <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-6">
@@ -150,7 +167,7 @@ export function ProjectListPage() {
           </Button>
           <Button size="sm" data-quick-create onClick={() => setDialogOpen(true)}>
             <Plus className="size-4" />
-            完整新建
+            新建项目
           </Button>
         </div>
       </header>
@@ -160,7 +177,7 @@ export function ProjectListPage() {
           <Input
             value={quickName}
             onChange={(event) => setQuickName(event.target.value)}
-            placeholder="输入项目名称，回车即可极速新建"
+            placeholder="项目名称，回车创建"
             aria-label="项目名称"
           />
           <Button type="submit" variant="secondary" disabled={createProject.isPending || quickName.trim() === ""}>
@@ -169,68 +186,66 @@ export function ProjectListPage() {
         </form>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
-            aria-label="按状态筛选"
-            className={SELECT_CLASS}
+          <Select
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as ProjectStatus | "")}
+            onValueChange={(value) => setStatusFilter(value as ProjectStatus | typeof ALL)}
           >
-            <option value="">全部状态</option>
-            {(Object.keys(PROJECT_STATUS_LABELS) as ProjectStatus[]).map((s) => (
-              <option key={s} value={s}>
-                {PROJECT_STATUS_LABELS[s]}
-              </option>
-            ))}
-          </select>
+            <SelectTrigger className="min-w-24" aria-label="按状态筛选">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL}>全部状态</SelectItem>
+              {(Object.keys(PROJECT_STATUS_LABELS) as ProjectStatus[]).map((s) => (
+                <SelectItem key={s} value={s}>
+                  {PROJECT_STATUS_LABELS[s]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
 
-          <select
-            aria-label="按定位筛选"
-            className={SELECT_CLASS}
+          <Select
             value={kindFilter}
-            onChange={(e) => setKindFilter(e.target.value as ProjectKind | "")}
+            onValueChange={(value) => setKindFilter(value as ProjectKind | typeof ALL)}
           >
-            <option value="">全部定位</option>
-            {(Object.keys(PROJECT_KIND_LABELS) as ProjectKind[]).map((k) => (
-              <option key={k} value={k}>
-                {PROJECT_KIND_LABELS[k]}
-              </option>
-            ))}
-          </select>
+            <SelectTrigger className="min-w-24" aria-label="按定位筛选">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL}>全部定位</SelectItem>
+              {(Object.keys(PROJECT_KIND_LABELS) as ProjectKind[]).map((k) => (
+                <SelectItem key={k} value={k}>
+                  {PROJECT_KIND_LABELS[k]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
 
-          <select
-            aria-label="按技术栈筛选"
-            className={SELECT_CLASS}
-            value={skillFilter}
-            onChange={(e) => setSkillFilter(e.target.value)}
-          >
-            <option value="">全部技术栈</option>
-            {skills.data?.map((item) => (
-              <option key={item.skill.id} value={item.skill.id}>
-                {item.skill.name}
-              </option>
-            ))}
-          </select>
+          <Select value={skillFilter} onValueChange={setSkillFilter}>
+            <SelectTrigger className="min-w-28" aria-label="按技术栈筛选">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL}>全部技术栈</SelectItem>
+              {skills.data?.map((item) => (
+                <SelectItem key={item.skill.id} value={item.skill.id}>
+                  {item.skill.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
 
-          <select
-            aria-label="排序方式"
-            className={SELECT_CLASS}
-            value={sort}
-            onChange={(e) => setSort(e.target.value as ProjectSort)}
-          >
-            <option value="updated_desc">最近更新</option>
-            <option value="created_desc">最近创建</option>
-          </select>
+          <Select value={sort} onValueChange={(value) => setSort(value as ProjectSort)}>
+            <SelectTrigger className="min-w-24" aria-label="排序方式">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="updated_desc">最近更新</SelectItem>
+              <SelectItem value="created_desc">最近创建</SelectItem>
+            </SelectContent>
+          </Select>
 
           {hasFilters && (
-            <Button
-              variant="ghost"
-              size="xs"
-              onClick={() => {
-                setStatusFilter("");
-                setKindFilter("");
-                setSkillFilter("");
-              }}
-            >
+            <Button variant="ghost" size="xs" onClick={clearFilters}>
               清空筛选
             </Button>
           )}
@@ -267,11 +282,21 @@ export function ProjectListPage() {
       )}
 
       {cards.data?.length === 0 && (
-        <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed p-10 text-center text-muted-foreground">
-          <FolderKanban className="size-8" />
-          <p className="text-sm">
-            {hasFilters ? "没有匹配筛选条件的项目。" : "还没有项目。在上面输入名称，回车即可创建第一个项目。"}
+        <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed px-6 py-14 text-center">
+          <FolderKanban className="size-8 text-muted-foreground" />
+          <p className="text-sm font-medium">
+            {hasFilters ? "没有符合条件的项目" : "还没有项目"}
           </p>
+          {hasFilters ? (
+            <Button variant="outline" size="sm" onClick={clearFilters}>
+              清空筛选
+            </Button>
+          ) : (
+            <Button size="sm" onClick={() => setDialogOpen(true)}>
+              <Plus className="size-4" />
+              新建项目
+            </Button>
+          )}
         </div>
       )}
 
@@ -299,9 +324,15 @@ export function ProjectListPage() {
                       size="icon-xs"
                       title={project.pinned ? "取消置顶" : "置顶项目"}
                       aria-label={project.pinned ? "取消置顶" : "置顶项目"}
-                      className={project.pinned ? "text-amber-500" : "opacity-0 group-hover:opacity-100"}
+                      className={cn(
+                        "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
+                        project.pinned && "text-amber-500",
+                      )}
                       onClick={() =>
-                        updateProject.mutate({ id: project.id, input: { pinned: !project.pinned } })
+                        updateProject.mutate(
+                          { id: project.id, input: { pinned: !project.pinned } },
+                          { onError: (err) => setFormError(toIpcError(err).message) },
+                        )
                       }
                     >
                       <Pin className="size-3" />
@@ -312,10 +343,8 @@ export function ProjectListPage() {
                   </div>
                 </div>
 
-                {project.summary !== "" ? (
+                {project.summary !== "" && (
                   <p className="line-clamp-2 text-xs text-muted-foreground">{project.summary}</p>
-                ) : (
-                  <p className="text-xs text-muted-foreground/60">暂无简介</p>
                 )}
 
                 {visible.length > 0 && (
@@ -377,7 +406,7 @@ export function ProjectListPage() {
                 <th className="px-3 py-2 font-medium">定位</th>
                 <th className="px-3 py-2 font-medium">技术栈</th>
                 <th className="px-3 py-2 font-medium">资产</th>
-                <th className="px-3 py-2 font-medium">更新</th>
+                <th className="px-3 py-2 font-medium">最近更新</th>
               </tr>
             </thead>
             <tbody className="divide-y">
@@ -401,11 +430,11 @@ export function ProjectListPage() {
                     {PROJECT_KIND_LABELS[project.kind]}
                   </td>
                   <td className="px-3 py-2.5 text-xs text-muted-foreground">
-                    {badges.slice(0, 3).map((b) => b.name).join(" / ")}
+                    {badges.slice(0, 3).map((b) => b.name).join("、")}
                     {badges.length > 3 ? ` +${badges.length - 3}` : ""}
                   </td>
                   <td className="px-3 py-2.5 text-xs text-muted-foreground">
-                    {pitfall_count} 坑 · {decision_count} ADR · {harvest_count} 收获
+                    踩坑 {pitfall_count} · 决策 {decision_count} · 收获 {harvest_count}
                   </td>
                   <td className="px-3 py-2.5 text-xs text-muted-foreground">
                     {formatShortDate(project.updated_at)}
@@ -439,39 +468,42 @@ export function ProjectListPage() {
                 id="new-project-summary"
                 value={newSummary}
                 onChange={(e) => setNewSummary(e.target.value)}
-                placeholder="一句话概括核心目标或价值"
+                placeholder="这个项目是做什么的"
               />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="flex flex-col gap-1">
                 <Label htmlFor="new-project-status">状态</Label>
-                <select
-                  id="new-project-status"
-                  className={SELECT_CLASS}
+                <Select
                   value={newStatus}
-                  onChange={(e) => setNewStatus(e.target.value as ProjectStatus)}
+                  onValueChange={(value) => setNewStatus(value as ProjectStatus)}
                 >
-                  {(Object.keys(PROJECT_STATUS_LABELS) as ProjectStatus[]).map((s) => (
-                    <option key={s} value={s}>
-                      {PROJECT_STATUS_LABELS[s]}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger id="new-project-status" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(Object.keys(PROJECT_STATUS_LABELS) as ProjectStatus[]).map((s) => (
+                      <SelectItem key={s} value={s}>
+                        {PROJECT_STATUS_LABELS[s]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
               <div className="flex flex-col gap-1">
                 <Label htmlFor="new-project-kind">定位</Label>
-                <select
-                  id="new-project-kind"
-                  className={SELECT_CLASS}
-                  value={newKind}
-                  onChange={(e) => setNewKind(e.target.value as ProjectKind)}
-                >
-                  {(Object.keys(PROJECT_KIND_LABELS) as ProjectKind[]).map((k) => (
-                    <option key={k} value={k}>
-                      {PROJECT_KIND_LABELS[k]}
-                    </option>
-                  ))}
-                </select>
+                <Select value={newKind} onValueChange={(value) => setNewKind(value as ProjectKind)}>
+                  <SelectTrigger id="new-project-kind" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(Object.keys(PROJECT_KIND_LABELS) as ProjectKind[]).map((k) => (
+                      <SelectItem key={k} value={k}>
+                        {PROJECT_KIND_LABELS[k]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
             </div>
             <DialogFooter className="pt-2 sm:justify-between">

@@ -145,10 +145,13 @@ export function ProjectPitfallsTab({ projectId, initialDrawerId }: ProjectPitfal
               size="xs"
               title="点击切换解决状态"
               onClick={() =>
-                updatePitfall.mutate({
-                  id: item.id,
-                  input: { status: NEXT_STATUS[item.status] },
-                })
+                updatePitfall.mutate(
+                  {
+                    id: item.id,
+                    input: { status: NEXT_STATUS[item.status] },
+                  },
+                  { onError: (err) => setError(toIpcError(err).message) },
+                )
               }
             >
               <Badge variant={item.status === "solved" ? "default" : "secondary"}>

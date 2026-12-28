@@ -28,9 +28,11 @@ import {
 export function PitfallAiButton({
   pitfallId,
   projectId,
+  onBeforeRun,
 }: {
   pitfallId: string;
   projectId: string | null;
+  onBeforeRun?: () => Promise<void>;
 }) {
   const analyze = useAiAnalyzePitfall();
   const createQuestion = useCreateInterviewQuestion();
@@ -43,6 +45,9 @@ export function PitfallAiButton({
     try {
       setError(null);
       setAdded(new Set());
+      if (onBeforeRun) {
+        await onBeforeRun();
+      }
       setResult(await analyze.mutateAsync(pitfallId));
     } catch (err: unknown) {
       setError(toIpcError(err).message);
@@ -142,9 +147,11 @@ export function PitfallAiButton({
 export function HarvestAiButton({
   harvestId,
   onPickLine,
+  onBeforeRun,
 }: {
   harvestId: string;
   onPickLine: (line: string) => void;
+  onBeforeRun?: () => Promise<void>;
 }) {
   const polish = useAiPolishHarvest();
   const [open, setOpen] = useState(false);
@@ -154,6 +161,9 @@ export function HarvestAiButton({
   const run = async () => {
     try {
       setError(null);
+      if (onBeforeRun) {
+        await onBeforeRun();
+      }
       setResult(await polish.mutateAsync(harvestId));
     } catch (err: unknown) {
       setError(toIpcError(err).message);
@@ -225,9 +235,11 @@ export function HarvestAiButton({
 export function InterviewAiButton({
   questionId,
   onAppendFollowUps,
+  onBeforeRun,
 }: {
   questionId: string;
   onAppendFollowUps: (text: string) => void;
+  onBeforeRun?: () => Promise<void>;
 }) {
   const review = useAiReviewInterviewAnswer();
   const [open, setOpen] = useState(false);
@@ -237,6 +249,9 @@ export function InterviewAiButton({
   const run = async () => {
     try {
       setError(null);
+      if (onBeforeRun) {
+        await onBeforeRun();
+      }
       setResult(await review.mutateAsync(questionId));
     } catch (err: unknown) {
       setError(toIpcError(err).message);
@@ -331,10 +346,12 @@ export function NoteAiButton({
   noteId,
   onAppendSummary,
   onApplySkillIds,
+  onBeforeRun,
 }: {
   noteId: string;
   onAppendSummary: (md: string) => void;
   onApplySkillIds: (skillIds: string[]) => void;
+  onBeforeRun?: () => Promise<void>;
 }) {
   const analyze = useAiAnalyzeNote();
   const [open, setOpen] = useState(false);
@@ -344,6 +361,9 @@ export function NoteAiButton({
   const run = async () => {
     try {
       setError(null);
+      if (onBeforeRun) {
+        await onBeforeRun();
+      }
       setResult(await analyze.mutateAsync(noteId));
     } catch (err: unknown) {
       setError(toIpcError(err).message);

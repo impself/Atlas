@@ -36,6 +36,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useAiOptimizePrompt } from "@/features/ai/api";
 import { useAutoSave } from "@/hooks/use-auto-save";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { toIpcError } from "@/lib/ipc";
 import { formatShortDate, SELECT_CLASS } from "@/lib/labels";
 import { cn } from "@/lib/utils";
@@ -85,6 +86,7 @@ export function PromptsPage() {
 
   const [scope, setScope] = useState<PromptScope>({ kind: "all" });
   const [searchText, setSearchText] = useState("");
+  const debouncedSearch = useDebouncedValue(searchText, 200);
   const [tagFilter, setTagFilter] = useState("");
   const [sort, setSort] = useState<PromptSort>("updated_desc");
   const [activeId, setActiveId] = useState(urlPromptId);
@@ -120,7 +122,7 @@ export function PromptsPage() {
 
   const listFilter: PromptFilter = useMemo(() => {
     const base: PromptFilter = {
-      query: searchText.trim() || null,
+      query: debouncedSearch.trim() || null,
       tag: tagFilter || null,
       sort: scope.kind === "recent_used" ? "last_used_desc" : sort,
     };
@@ -137,7 +139,7 @@ export function PromptsPage() {
       default:
         return base;
     }
-  }, [scope, searchText, tagFilter, sort]);
+  }, [scope, debouncedSearch, tagFilter, sort]);
 
   const promptsQuery = usePrompts(listFilter);
   const detailQuery = usePromptDetail(activeId);
@@ -196,7 +198,21 @@ export function PromptsPage() {
 
   const currentCategoryId = scope.kind === "category" ? scope.categoryId : null;
 
+  useEffect(() => {
+    if (
+      !categoriesQuery.isPending &&
+      draft &&
+      draft.category_id !== "" &&
+      !categories.some((c) => c.id === draft.category_id)
+    ) {
+      setDraft((prev) => (prev ? { ...prev, category_id: "" } : null));
+    }
+  }, [categories, categoriesQuery.isPending, draft]);
+
   const handleQuickCreate = async () => {
+    if (createPrompt.isPending) {
+      return;
+    }
     try {
       setActionError(null);
       const created = await createPrompt.mutateAsync({
@@ -244,22 +260,25 @@ export function PromptsPage() {
     }
   };
 
-  const handleMovePromptToCategory = (promptId: string, targetCategoryId: string) => {
-    setActionError(null);
-    updatePrompt.mutate(
-      { id: promptId, input: { category_id: targetCategoryId } },
-      {
-        onSuccess: (updated) => {
-          if (draft && activePrompt?.id === updated.id) {
-            setDraft((prev) =>
-              prev ? { ...prev, category_id: updated.category_id ?? "" } : null,
-            );
-          }
-          setNotice(`已移动“${updated.title}”至 ${updated.category_path}`);
-        },
-        onError: (err) => setActionError(toIpcError(err).message),
-      },
-    );
+  const handleMovePromptToCategory = async (promptId: string, targetCategoryId: string) => {
+    try {
+      setActionError(null);
+      if (hydratedIdRef.current === promptId) {
+        await autoSave.flushNow();
+      }
+      const updated = await updatePrompt.mutateAsync({
+        id: promptId,
+        input: { category_id: targetCategoryId },
+      });
+      if (hydratedIdRef.current === updated.id) {
+        setDraft((prev) =>
+          prev ? { ...prev, category_id: updated.category_id ?? "" } : null,
+        );
+      }
+      setNotice(`已移动“${updated.title}”至 ${updated.category_path}`);
+    } catch (err: unknown) {
+      setActionError(toIpcError(err).message);
+    }
   };
 
   const handleImportVault = async () => {
@@ -295,6 +314,7 @@ export function PromptsPage() {
     if (!activePrompt) return;
     try {
       await deletePrompt.mutateAsync(activePrompt.id);
+      autoSave.cancel();
       setConfirmDelete(false);
       setActiveId("");
       const next = new URLSearchParams(searchParams);
@@ -393,6 +413,7 @@ export function PromptsPage() {
               data-quick-create
               title="新建提示词（Ctrl/Cmd + N）"
               aria-label="新建提示词"
+              disabled={createPrompt.isPending}
               onClick={() => void handleQuickCreate()}
             >
               <Plus className="size-3.5" />
@@ -442,7 +463,12 @@ export function PromptsPage() {
             <div className="flex flex-col items-center gap-2 p-6 text-center text-xs text-muted-foreground">
               <MessageSquareText className="size-6 opacity-60" />
               <p>当前筛选下暂无提示词</p>
-              <Button variant="outline" size="xs" onClick={() => void handleQuickCreate()}>
+              <Button
+                variant="outline"
+                size="xs"
+                disabled={createPrompt.isPending}
+                onClick={() => void handleQuickCreate()}
+              >
                 新建第一条提示词
               </Button>
             </div>
@@ -525,10 +551,13 @@ export function PromptsPage() {
                 title={activePrompt.is_pinned ? "取消置顶" : "置顶提示词"}
                 aria-label={activePrompt.is_pinned ? "取消置顶" : "置顶提示词"}
                 onClick={() =>
-                  updatePrompt.mutate({
-                    id: activePrompt.id,
-                    input: { is_pinned: !activePrompt.is_pinned },
-                  })
+                  updatePrompt.mutate(
+                    {
+                      id: activePrompt.id,
+                      input: { is_pinned: !activePrompt.is_pinned },
+                    },
+                    { onError: (err) => setActionError(toIpcError(err).message) },
+                  )
                 }
               >
                 <Pin className={cn("size-3.5", activePrompt.is_pinned && "text-primary")} />
@@ -540,10 +569,13 @@ export function PromptsPage() {
                 title={activePrompt.is_favorite ? "取消收藏" : "收藏提示词"}
                 aria-label={activePrompt.is_favorite ? "取消收藏" : "收藏提示词"}
                 onClick={() =>
-                  updatePrompt.mutate({
-                    id: activePrompt.id,
-                    input: { is_favorite: !activePrompt.is_favorite },
-                  })
+                  updatePrompt.mutate(
+                    {
+                      id: activePrompt.id,
+                      input: { is_favorite: !activePrompt.is_favorite },
+                    },
+                    { onError: (err) => setActionError(toIpcError(err).message) },
+                  )
                 }
               >
                 <Star
@@ -704,7 +736,11 @@ export function PromptsPage() {
               </p>
             </div>
             <div className="flex flex-wrap justify-center gap-2 pt-1">
-              <Button size="sm" onClick={() => void handleQuickCreate()}>
+              <Button
+                size="sm"
+                disabled={createPrompt.isPending}
+                onClick={() => void handleQuickCreate()}
+              >
                 <Plus className="size-3.5" />
                 新建提示词
               </Button>

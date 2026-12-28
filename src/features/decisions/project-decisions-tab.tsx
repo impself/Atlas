@@ -70,6 +70,7 @@ export function ProjectDecisionsTab({ projectId, initialDrawerId }: ProjectDecis
   const [draft, setDraft] = useState<DecisionDraft | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [extractingStar, setExtractingStar] = useState(false);
 
   useEffect(() => {
     if (initialDrawerId) {
@@ -146,10 +147,11 @@ export function ProjectDecisionsTab({ projectId, initialDrawerId }: ProjectDecis
   };
 
   const handleExtractStar = async () => {
-    if (!activeDecision) {
+    if (!activeDecision || extractingStar || extractStar.isPending) {
       return;
     }
     try {
+      setExtractingStar(true);
       setError(null);
       await autoSave.flushNow();
       const harvest = await extractStar.mutateAsync(activeDecision.id);
@@ -157,6 +159,8 @@ export function ProjectDecisionsTab({ projectId, initialDrawerId }: ProjectDecis
       navigate(`/projects/${projectId}?tab=harvests&drawer=${harvest.id}`);
     } catch (err: unknown) {
       setError(toIpcError(err).message);
+    } finally {
+      setExtractingStar(false);
     }
   };
 
@@ -166,6 +170,7 @@ export function ProjectDecisionsTab({ projectId, initialDrawerId }: ProjectDecis
     }
     try {
       await deleteDecision.mutateAsync(activeDecision.id);
+      autoSave.cancel();
       setConfirmDelete(false);
       setActiveId(null);
     } catch (err: unknown) {
@@ -240,7 +245,7 @@ export function ProjectDecisionsTab({ projectId, initialDrawerId }: ProjectDecis
       </ul>
 
       <Sheet
-        open={activeDecision !== null && draft !== null}
+        open={activeDecision !== null}
         onOpenChange={(open) => {
           if (!open) {
             setActiveId(null);
@@ -248,7 +253,7 @@ export function ProjectDecisionsTab({ projectId, initialDrawerId }: ProjectDecis
         }}
       >
         <SheetContent className="max-w-2xl">
-          {activeDecision && draft && (
+          {activeDecision && draft && hydratedIdRef.current === activeDecision.id && (
             <>
               <SheetHeader>
                 <div className="flex items-center justify-between gap-2">
@@ -366,7 +371,11 @@ export function ProjectDecisionsTab({ projectId, initialDrawerId }: ProjectDecis
                   <Trash2 className="size-3.5" />
                   删除
                 </Button>
-                <Button size="sm" disabled={extractStar.isPending} onClick={() => void handleExtractStar()}>
+                <Button
+                  size="sm"
+                  disabled={extractingStar || extractStar.isPending}
+                  onClick={() => void handleExtractStar()}
+                >
                   <Sparkles className="size-3.5" />
                   提炼为 STAR 收获
                 </Button>

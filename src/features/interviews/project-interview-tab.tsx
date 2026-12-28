@@ -180,6 +180,7 @@ export function ProjectInterviewTab({
     }
     try {
       await deleteQuestion.mutateAsync(activeQuestion.id);
+      autoSave.cancel();
       setConfirmDelete(false);
       setActiveId(null);
     } catch (err: unknown) {
@@ -624,6 +625,7 @@ export function ProjectInterviewTab({
                 </Button>
                 <InterviewAiButton
                   questionId={activeQuestion.id}
+                  onBeforeRun={() => autoSave.flushNow()}
                   onAppendFollowUps={(text) =>
                     patch({
                       follow_up_md: draft.follow_up_md.trim()

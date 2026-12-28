@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { useKbNotes } from "@/features/kb/api";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { toIpcError } from "@/lib/ipc";
 import {
   useAddNoteReference,
@@ -39,12 +40,13 @@ export function LinkedNotesPanel({
   const navigate = useNavigate();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const debouncedQuery = useDebouncedValue(query, 200);
   const [error, setError] = useState<string | null>(null);
 
   const refs = useReferencedNotes(sourceType, sourceId);
   const addRef = useAddNoteReference();
   const removeRef = useRemoveNoteReference();
-  const candidates = useKbNotes({ query: pickerOpen ? query.trim() || null : null });
+  const candidates = useKbNotes({ query: pickerOpen ? debouncedQuery.trim() || null : null });
 
   const linkedIds = new Set((refs.data ?? []).map((item) => item.note_id));
 

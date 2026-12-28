@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   commands,
   type CreateInterviewQuestionInput,
+  type InterviewQuestion,
   type InterviewQuestionFilter,
   type UpdateInterviewQuestionInput,
 } from "@/bindings";
@@ -43,7 +44,17 @@ export function useUpdateInterviewQuestion() {
   return useMutation({
     mutationFn: ({ id, input }: { id: string; input: UpdateInterviewQuestionInput }) =>
       callIpc(() => commands.updateInterviewQuestion(id, input)),
-    onSuccess: () => invalidateInterviews(queryClient),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(queryKeys.interviews.detail(updated.id), updated);
+      queryClient.setQueriesData<InterviewQuestion[]>(
+        { queryKey: queryKeys.interviews.all },
+        (prev) =>
+          Array.isArray(prev)
+            ? prev.map((item) => (item.id === updated.id ? updated : item))
+            : prev,
+      );
+      invalidateInterviews(queryClient);
+    },
   });
 }
 
@@ -51,6 +62,9 @@ export function useDeleteInterviewQuestion() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => callIpc(() => commands.deleteInterviewQuestion(id)),
-    onSuccess: () => invalidateInterviews(queryClient),
+    onSuccess: (_, id) => {
+      queryClient.removeQueries({ queryKey: queryKeys.interviews.detail(id) });
+      invalidateInterviews(queryClient);
+    },
   });
 }

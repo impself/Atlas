@@ -24,6 +24,7 @@ interface AiProjectDialogProps {
   projectId: string;
   projectName: string;
   hasLocalRepo: boolean;
+  onBeforeRun?: () => Promise<void>;
   onApply: (patch: ProjectAiPatch) => void;
 }
 
@@ -32,6 +33,7 @@ export function AiProjectButton({
   projectId,
   projectName,
   hasLocalRepo,
+  onBeforeRun,
   onApply,
 }: AiProjectDialogProps) {
   const analyze = useAiAnalyzeProject();
@@ -50,6 +52,9 @@ export function AiProjectButton({
     try {
       setError(null);
       setResult(null);
+      if (onBeforeRun) {
+        await onBeforeRun();
+      }
       const data = await analyze.mutateAsync({ projectId, includeLocalDocs });
       setResult(data);
     } catch (err: unknown) {

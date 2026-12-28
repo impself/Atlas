@@ -122,7 +122,12 @@ export function SkillBar({ projectId, boundSkills }: SkillBarProps) {
             type="button"
             aria-label={`移除 ${badge.name}`}
             className="rounded-full p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-            onClick={() => unbindSkill.mutate({ projectId, skillId: badge.skill_id })}
+            onClick={() =>
+              unbindSkill.mutate(
+                { projectId, skillId: badge.skill_id },
+                { onError: (err) => setError(toIpcError(err).message) },
+              )
+            }
           >
             <X className="size-3" />
           </button>

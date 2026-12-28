@@ -40,10 +40,12 @@ export function useUpdatePitfall() {
   return useMutation({
     mutationFn: ({ id, input }: { id: string; input: UpdatePitfallInput }) =>
       callIpc(() => commands.updatePitfall(id, input)),
-    onSuccess: () => {
+    onSuccess: (updated) => {
+      queryClient.setQueryData(queryKeys.pitfalls.detail(updated.id), updated);
       void queryClient.invalidateQueries({ queryKey: queryKeys.pitfalls.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.skills.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.harvests.all });
     },
   });
 }
@@ -52,10 +54,13 @@ export function useDeletePitfall() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => callIpc(() => commands.deletePitfall(id)),
-    onSuccess: () => {
+    onSuccess: (_, id) => {
+      queryClient.removeQueries({ queryKey: queryKeys.pitfalls.detail(id) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.pitfalls.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.skills.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.harvests.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.links.all });
     },
   });
 }

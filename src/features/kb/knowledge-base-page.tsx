@@ -13,7 +13,7 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
-import type { KbImportResult, KbNote, KbNoteFilter } from "@/bindings";
+import { commands, type KbImportResult, type KbNote, type KbNoteFilter } from "@/bindings";
 import { MarkdownEditor } from "@/components/editor/markdown-editor";
 import { SaveIndicator } from "@/components/save-indicator";
 import { Badge } from "@/components/ui/badge";
@@ -33,7 +33,8 @@ import { NoteAiButton } from "@/features/ai/ai-assist-triggers";
 import { NoteBacklinksPanel } from "@/features/links/note-backlinks-panel";
 import { useSkills } from "@/features/skills/api";
 import { useAutoSave } from "@/hooks/use-auto-save";
-import { toIpcError } from "@/lib/ipc";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { callIpc, toIpcError } from "@/lib/ipc";
 import { formatShortDate, SELECT_CLASS } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 import {
@@ -81,6 +82,7 @@ export function KnowledgeBasePage() {
 
   const [scope, setScope] = useState<KbScope>({ kind: "all" });
   const [searchText, setSearchText] = useState("");
+  const debouncedSearch = useDebouncedValue(searchText, 200);
   const [skillFilter, setSkillFilter] = useState("");
   const [activeNoteId, setActiveNoteId] = useState<string>(urlNoteId);
   const [draft, setDraft] = useState<NoteDraft | null>(null);
@@ -105,7 +107,7 @@ export function KnowledgeBasePage() {
 
   const listFilter: KbNoteFilter = useMemo(() => {
     const base: KbNoteFilter = {
-      query: searchText.trim() || null,
+      query: debouncedSearch.trim() || null,
       skill_id: skillFilter || null,
     };
     switch (scope.kind) {
@@ -123,7 +125,7 @@ export function KnowledgeBasePage() {
       default:
         return base;
     }
-  }, [scope, searchText, skillFilter]);
+  }, [scope, debouncedSearch, skillFilter]);
 
   const notesQuery = useKbNotes(listFilter);
   const noteDetailQuery = useKbNoteDetail(activeNoteId);
@@ -205,20 +207,23 @@ export function KnowledgeBasePage() {
     }
   };
 
-  const handleMoveNoteToFolder = (noteId: string, targetFolderId: string) => {
-    setActionError(null);
-    updateNote.mutate(
-      { id: noteId, input: { folder_id: targetFolderId } },
-      {
-        onSuccess: (updated) => {
-          if (draft && activeNote?.id === updated.id) {
-            setDraft((prev) => (prev ? { ...prev, folder_id: updated.folder_id ?? "" } : null));
-          }
-          setStatusNotice(`已移动“${updated.title}”至 ${updated.folder_path}`);
-        },
-        onError: (err) => setActionError(toIpcError(err).message),
-      },
-    );
+  const handleMoveNoteToFolder = async (noteId: string, targetFolderId: string) => {
+    try {
+      setActionError(null);
+      if (hydratedIdRef.current === noteId) {
+        await autoSave.flushNow();
+      }
+      const updated = await updateNote.mutateAsync({
+        id: noteId,
+        input: { folder_id: targetFolderId },
+      });
+      if (hydratedIdRef.current === updated.id) {
+        setDraft((prev) => (prev ? { ...prev, folder_id: updated.folder_id ?? "" } : null));
+      }
+      setStatusNotice(`已移动“${updated.title}”至 ${updated.folder_path}`);
+    } catch (err: unknown) {
+      setActionError(toIpcError(err).message);
+    }
   };
 
   const handleToggleFavorite = () => {
@@ -238,6 +243,7 @@ export function KnowledgeBasePage() {
       setActionError(null);
       const deletingId = activeNote.id;
       await deleteNote.mutateAsync(deletingId);
+      autoSave.cancel();
       setConfirmDeleteNote(false);
       setActiveNoteId("");
       const next = new URLSearchParams(searchParams);
@@ -286,22 +292,24 @@ export function KnowledgeBasePage() {
 
   const handleExportCurrentNote = async () => {
     if (!activeNote) return;
+    const noteId = activeNote.id;
     try {
       setActionError(null);
       await autoSave.flushNow();
-      const hasImages = activeNote.content_md.includes("assets/");
+      const fresh = await callIpc(() => commands.getKbNote(noteId));
+      const hasImages = fresh.content_md.includes("assets/");
       if (hasImages) {
         const dir = await openDialog({ directory: true, multiple: false });
         if (typeof dir !== "string") return;
-        const res = await exportKbNoteMarkdown(activeNote.id, dir, true);
+        const res = await exportKbNoteMarkdown(noteId, dir, true);
         setStatusNotice(`已导出（含 ${res.copied_assets} 张图片）至：${res.output_path}`);
       } else {
         const dest = await saveDialog({
-          defaultPath: `${activeNote.title}.md`,
+          defaultPath: `${fresh.title}.md`,
           filters: [{ name: "Markdown", extensions: ["md"] }],
         });
         if (!dest) return;
-        const res = await exportKbNoteMarkdown(activeNote.id, dest, false);
+        const res = await exportKbNoteMarkdown(noteId, dest, false);
         setStatusNotice(`已导出至：${res.output_path}`);
       }
     } catch (err: unknown) {
@@ -400,8 +408,10 @@ export function KnowledgeBasePage() {
               type="button"
               variant="ghost"
               size="icon-xs"
-              title="导出当前目录（含图片）"
-              aria-label="导出当前目录"
+              title={
+                scope.kind === "folder" ? "导出当前目录（含图片）" : "导出全部知识库（含图片）"
+              }
+              aria-label={scope.kind === "folder" ? "导出当前目录" : "导出全部知识库"}
               onClick={() => void handleExportCurrentFolder()}
             >
               <FolderOutput className="size-3.5" />
@@ -554,6 +564,7 @@ export function KnowledgeBasePage() {
               </Button>
               <NoteAiButton
                 noteId={activeNote.id}
+                onBeforeRun={() => autoSave.flushNow()}
                 onAppendSummary={(block) =>
                   patch({
                     content_md: draft.content_md.trim()

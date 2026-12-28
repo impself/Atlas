@@ -33,9 +33,9 @@ function RelativeImageNodeView({ node, selected }: NodeViewProps) {
   useEffect(() => {
     let active = true;
     setFailed(false);
+    setResolvedUrl(null);
 
     if (rawSrc === "") {
-      setResolvedUrl(null);
       return;
     }
 
@@ -53,9 +53,8 @@ function RelativeImageNodeView({ node, selected }: NodeViewProps) {
             setFailed(true);
           }
         });
-    } else if (rawSrc.startsWith("https://") || rawSrc.startsWith("http://")) {
-      setResolvedUrl(rawSrc);
     } else {
+      // 严守本地相对路径单一真源（AGENTS.md 4.2）：拒绝渲染外部 http(s):// / data: 图片
       setFailed(true);
     }
 

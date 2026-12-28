@@ -28,6 +28,7 @@ import { ProjectPitfallsTab } from "@/features/pitfalls/project-pitfalls-tab";
 import { useAutoSave } from "@/hooks/use-auto-save";
 import { callIpc, toIpcError } from "@/lib/ipc";
 import { SELECT_CLASS } from "@/lib/labels";
+import { useDirtyStore } from "@/stores/dirty";
 import { useDeleteProject, useProjectDetail, useUpdateProject } from "./api";
 import { ExportDialog } from "./export-dialog";
 import { PROJECT_KIND_LABELS, PROJECT_STATUS_LABELS } from "./project-labels";
@@ -109,6 +110,7 @@ export function ProjectHubPage() {
   useEffect(() => {
     if (!loadedProject) {
       hydratedIdRef.current = null;
+      setDraft(null);
       return;
     }
     if (hydratedIdRef.current !== loadedProject.id) {
@@ -141,6 +143,8 @@ export function ProjectHubPage() {
   const handleDelete = async () => {
     try {
       await deleteProject.mutateAsync(projectId);
+      autoSave.cancel();
+      useDirtyStore.getState().discardProject(projectId);
       setConfirmDelete(false);
       navigate("/projects", { replace: true });
     } catch (err: unknown) {
@@ -169,7 +173,7 @@ export function ProjectHubPage() {
     setSearchParams(params, { replace: true });
   };
 
-  if (detail.isPending) {
+  if (detail.isPending || (loadedProject && hydratedIdRef.current !== loadedProject.id)) {
     return <div className="p-6 text-sm text-muted-foreground">正在加载项目…</div>;
   }
   if (detail.isError || !detail.data || !draft) {
@@ -250,6 +254,7 @@ export function ProjectHubPage() {
               projectId={projectId}
               projectName={draft.name}
               hasLocalRepo={draft.local_repo_path.trim() !== ""}
+              onBeforeRun={() => autoSave.flushNow()}
               onApply={(next) => patch(next)}
             />
             <Button variant="outline" size="sm" onClick={() => setExportOpen(true)}>

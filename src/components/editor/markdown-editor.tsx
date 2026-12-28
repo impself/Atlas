@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import CodeBlockLowlight from "@tiptap/extension-code-block-lowlight";
 import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
 import { Markdown } from "@tiptap/markdown";
@@ -21,10 +22,10 @@ import {
   Quote,
   Table2,
 } from "lucide-react";
-import { commands } from "@/bindings";
 import { Button } from "@/components/ui/button";
-import { callIpc, toIpcError } from "@/lib/ipc";
+import { IpcError, toIpcError } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
+import { registerPreFlush } from "@/stores/dirty";
 import { CodeBlockView } from "./code-block-view";
 import { RelativeImage } from "./relative-image";
 
@@ -73,11 +74,39 @@ function extractHeadings(markdown: string): TocHeading[] {
   return headings;
 }
 
+function toRawAppError(err: unknown): IpcError {
+  if (
+    typeof err === "object" &&
+    err !== null &&
+    "code" in err &&
+    "message" in err &&
+    typeof err.code === "string" &&
+    typeof err.message === "string"
+  ) {
+    switch (err.code) {
+      case "validation":
+      case "not_found":
+      case "conflict":
+      case "db":
+      case "internal":
+        return new IpcError(err.code, err.message);
+    }
+  }
+  return toIpcError(err);
+}
+
 async function uploadImageFile(file: File): Promise<string> {
   const ext = ALLOWED_IMAGE_MIMES.get(file.type) ?? null;
   const buffer = await file.arrayBuffer();
-  const bytes = Array.from(new Uint8Array(buffer));
-  return callIpc(() => commands.saveImageAsset(bytes, ext));
+  const headers: Record<string, string> = {};
+  if (ext !== null) {
+    headers["x-ext-hint"] = ext;
+  }
+  try {
+    return await invoke<string>("save_image_asset_raw", buffer, { headers });
+  } catch (err: unknown) {
+    throw toRawAppError(err);
+  }
 }
 
 interface MarkdownEditorProps {
@@ -108,6 +137,10 @@ export function MarkdownEditor({
   const onChangeRef = useRef(onChange);
   const lastEmittedRef = useRef<string>(value);
   const lastDocKeyRef = useRef<string>(docKey);
+  const mountedRef = useRef(true);
+  const sourceModeRef = useRef(false);
+  const serializeTimerRef = useRef<number | null>(null);
+  const pendingSerializeRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const contentContainerRef = useRef<HTMLDivElement | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -118,6 +151,10 @@ export function MarkdownEditor({
   useEffect(() => {
     onChangeRef.current = onChange;
   }, [onChange]);
+
+  useEffect(() => {
+    sourceModeRef.current = sourceMode;
+  }, [sourceMode]);
 
   const editor = useEditor({
     extensions: [
@@ -151,6 +188,26 @@ export function MarkdownEditor({
         ),
         "data-placeholder": placeholder,
       },
+      transformPastedHTML: (html) => {
+        // 严禁粘贴网页时将外部 http(s):// 或 data: 图片地址写入数据库（AGENTS.md 4.2）
+        const doc = new DOMParser().parseFromString(html, "text/html");
+        let stripped = 0;
+        for (const img of Array.from(doc.querySelectorAll("img"))) {
+          const src = (img.getAttribute("src") ?? "").trim();
+          if (src !== "" && (!src.startsWith("assets/") || src.includes(".."))) {
+            const alt = img.getAttribute("alt")?.trim();
+            const replacement = doc.createTextNode(
+              alt ? `[外部图片已忽略：${alt}]` : "[外部图片已忽略，请直接粘贴截图]",
+            );
+            img.replaceWith(replacement);
+            stripped += 1;
+          }
+        }
+        if (stripped > 0) {
+          setUploadError(`已过滤 ${stripped} 张外部图片链接，请直接粘贴截图以保存到本地 assets/。`);
+        }
+        return doc.body.innerHTML;
+      },
       handlePaste: (view, event) => {
         const items = event.clipboardData?.items;
         if (!items) {
@@ -169,11 +226,15 @@ export function MarkdownEditor({
           return false;
         }
         event.preventDefault();
+        const pasteDocKey = lastDocKeyRef.current;
         void (async () => {
           setUploadError(null);
           for (const file of imageFiles) {
             try {
               const relPath = await uploadImageFile(file);
+              if (!mountedRef.current || lastDocKeyRef.current !== pasteDocKey || view.isDestroyed) {
+                return;
+              }
               const { schema } = view.state;
               const imageType = schema.nodes.image;
               if (imageType) {
@@ -181,20 +242,73 @@ export function MarkdownEditor({
                 view.dispatch(view.state.tr.replaceSelectionWith(node));
               }
             } catch (err: unknown) {
-              setUploadError(toIpcError(err).message);
+              if (mountedRef.current) {
+                setUploadError(toIpcError(err).message);
+              }
             }
           }
         })();
         return true;
       },
     },
+    onBlur: ({ editor: activeEditor }) => {
+      if (pendingSerializeRef.current && !activeEditor.isDestroyed) {
+        if (serializeTimerRef.current !== null) {
+          window.clearTimeout(serializeTimerRef.current);
+          serializeTimerRef.current = null;
+        }
+        pendingSerializeRef.current = false;
+        const md = activeEditor.getMarkdown();
+        lastEmittedRef.current = md;
+        if (sourceModeRef.current) {
+          setSourceDraft(md);
+        }
+        onChangeRef.current(md);
+      }
+    },
     onUpdate: ({ editor: activeEditor }) => {
-      const md = activeEditor.getMarkdown();
-      lastEmittedRef.current = md;
-      setSourceDraft(md);
-      onChangeRef.current(md);
+      pendingSerializeRef.current = true;
+      if (serializeTimerRef.current !== null) {
+        window.clearTimeout(serializeTimerRef.current);
+      }
+      serializeTimerRef.current = window.setTimeout(() => {
+        serializeTimerRef.current = null;
+        if (!pendingSerializeRef.current || activeEditor.isDestroyed) {
+          return;
+        }
+        pendingSerializeRef.current = false;
+        const md = activeEditor.getMarkdown();
+        lastEmittedRef.current = md;
+        if (sourceModeRef.current) {
+          setSourceDraft(md);
+        }
+        onChangeRef.current(md);
+      }, 120);
     },
   });
+
+  // 注册关窗/备份/导出前的同步序列化钩子，与防抖序列化配合避免按键丢失
+  useEffect(() => {
+    mountedRef.current = true;
+    const flushPending = () => {
+      if (serializeTimerRef.current !== null) {
+        window.clearTimeout(serializeTimerRef.current);
+        serializeTimerRef.current = null;
+      }
+      if (pendingSerializeRef.current && editor && !editor.isDestroyed) {
+        pendingSerializeRef.current = false;
+        const md = editor.getMarkdown();
+        lastEmittedRef.current = md;
+        onChangeRef.current(md);
+      }
+    };
+    const unregister = registerPreFlush(flushPending);
+    return () => {
+      mountedRef.current = false;
+      unregister();
+      flushPending();
+    };
+  }, [editor]);
 
   // 切换文档或外部值显著更新时重新灌入 Markdown（避免回声循环破坏光标）
   useEffect(() => {
@@ -202,6 +316,11 @@ export function MarkdownEditor({
       return;
     }
     if (lastDocKeyRef.current !== docKey) {
+      if (serializeTimerRef.current !== null) {
+        window.clearTimeout(serializeTimerRef.current);
+        serializeTimerRef.current = null;
+      }
+      pendingSerializeRef.current = false;
       lastDocKeyRef.current = docKey;
       lastEmittedRef.current = value;
       setSourceDraft(value);
@@ -229,9 +348,15 @@ export function MarkdownEditor({
       editor.commands.setContent(sourceDraft, { contentType: "markdown", emitUpdate: false });
       setSourceMode(false);
     } else {
+      if (serializeTimerRef.current !== null) {
+        window.clearTimeout(serializeTimerRef.current);
+        serializeTimerRef.current = null;
+      }
+      pendingSerializeRef.current = false;
       const md = editor.getMarkdown();
       setSourceDraft(md);
       lastEmittedRef.current = md;
+      onChangeRef.current(md);
       setSourceMode(true);
     }
   };

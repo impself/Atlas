@@ -116,6 +116,7 @@ export function PitfallDrawer({
   const [noteTargetFolder, setNoteTargetFolder] = useState("");
   const [noteCustomTitle, setNoteCustomTitle] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
+  const [extractingStar, setExtractingStar] = useState(false);
 
   const onSave = useCallback(
     async (entityId: string, payload: PitfallDraft) => {
@@ -186,10 +187,11 @@ export function PitfallDrawer({
   };
 
   const handleExtractStar = async (targetProjectId: string | null) => {
-    if (!pitfall) {
+    if (!pitfall || extractingStar || extractStar.isPending) {
       return;
     }
     try {
+      setExtractingStar(true);
       setActionError(null);
       await autoSave.flushNow();
       const projectId = targetProjectId ?? pitfall.project_id;
@@ -205,6 +207,8 @@ export function PitfallDrawer({
       navigate(`/projects/${harvest.project_id}?tab=harvests&drawer=${harvest.id}`);
     } catch (err: unknown) {
       setActionError(toIpcError(err).message);
+    } finally {
+      setExtractingStar(false);
     }
   };
 
@@ -237,6 +241,7 @@ export function PitfallDrawer({
     }
     try {
       await deletePitfall.mutateAsync(pitfall.id);
+      autoSave.cancel();
       setConfirmDelete(false);
       onOpenChange(false);
     } catch (err: unknown) {
@@ -554,7 +559,11 @@ export function PitfallDrawer({
                   删除
                 </Button>
                 <div className="flex flex-wrap items-center gap-2">
-                  <PitfallAiButton pitfallId={pitfall.id} projectId={draft.project_id || null} />
+                  <PitfallAiButton
+                    pitfallId={pitfall.id}
+                    projectId={draft.project_id || null}
+                    onBeforeRun={() => autoSave.flushNow()}
+                  />
                   <Button
                     type="button"
                     variant="outline"
@@ -571,7 +580,7 @@ export function PitfallDrawer({
                   <Button
                     type="button"
                     size="sm"
-                    disabled={extractStar.isPending}
+                    disabled={extractingStar || extractStar.isPending}
                     onClick={() => {
                       if (draft.project_id === "") {
                         setStarDialogOpen(true);
@@ -633,7 +642,7 @@ export function PitfallDrawer({
               取消
             </Button>
             <Button
-              disabled={starTargetProject === "" || extractStar.isPending}
+              disabled={starTargetProject === "" || extractingStar || extractStar.isPending}
               onClick={() => void handleExtractStar(starTargetProject)}
             >
               生成并跳转

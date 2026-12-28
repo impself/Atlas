@@ -132,16 +132,25 @@ export function CommandPalette() {
       case "decision":
         if (hit.project_id) {
           navigate(`/projects/${hit.project_id}?tab=decisions&drawer=${hit.entity_id}`);
+        } else {
+          setError("该决策缺少所属项目信息，无法跳转。");
+          setOpen(true);
         }
         break;
       case "harvest":
         if (hit.project_id) {
           navigate(`/projects/${hit.project_id}?tab=harvests&drawer=${hit.entity_id}`);
+        } else {
+          setError("该亮点缺少所属项目信息，无法跳转。");
+          setOpen(true);
         }
         break;
       case "interview_question":
         if (hit.project_id) {
           navigate(`/projects/${hit.project_id}?tab=interview&drawer=${hit.entity_id}`);
+        } else {
+          setError("该面试题缺少所属项目信息，无法跳转。");
+          setOpen(true);
         }
         break;
       case "note":
@@ -157,17 +166,33 @@ export function CommandPalette() {
   };
 
   const quickCreateProject = async () => {
+    if (createProject.isPending) {
+      return;
+    }
     const name = query.trim() || "未命名项目";
-    setOpen(false);
-    const created = await createProject.mutateAsync({ name });
-    navigate(`/projects/${created.id}`);
+    try {
+      setError(null);
+      const created = await createProject.mutateAsync({ name });
+      setOpen(false);
+      navigate(`/projects/${created.id}`);
+    } catch (err: unknown) {
+      setError(`新建项目失败：${toIpcError(err).message}`);
+    }
   };
 
   const quickCreatePitfall = async () => {
+    if (createPitfall.isPending) {
+      return;
+    }
     const title = query.trim() || "待补充排错记录";
-    setOpen(false);
-    const created = await createPitfall.mutateAsync({ title });
-    navigate(`/pitfalls?drawer=${created.id}`);
+    try {
+      setError(null);
+      const created = await createPitfall.mutateAsync({ title });
+      setOpen(false);
+      navigate(`/pitfalls?drawer=${created.id}`);
+    } catch (err: unknown) {
+      setError(`新建踩坑失败：${toIpcError(err).message}`);
+    }
   };
 
   const resultTypes = Array.from(new Set(hits.map((hit) => hit.entity_type)));

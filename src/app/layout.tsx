@@ -2,6 +2,7 @@ import { useEffect, useMemo } from "react";
 import { motion } from "motion/react";
 import { matchPath, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
+  AlertCircle,
   BookOpen,
   Bug,
   FolderKanban,
@@ -16,6 +17,7 @@ import { CommandPalette } from "@/components/command-palette/command-palette";
 import { Button } from "@/components/ui/button";
 import { useProjects } from "@/features/projects/api";
 import { cn } from "@/lib/utils";
+import { flushAllDirty, useDirtyStore } from "@/stores/dirty";
 import { applyTheme, useUiStore } from "@/stores/ui";
 import { useCloseGuard } from "./close-guard";
 
@@ -40,6 +42,8 @@ export function AppShell() {
   const setCommandPaletteOpen = useUiStore((state) => state.setCommandPaletteOpen);
   const theme = useUiStore((state) => state.theme);
   const projects = useProjects();
+  const dirtyErrors = useDirtyStore((state) => state.errors);
+  const dirtyErrorEntries = Object.entries(dirtyErrors);
 
   useCloseGuard();
 
@@ -191,6 +195,24 @@ export function AppShell() {
       </aside>
 
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {dirtyErrorEntries.length > 0 && (
+          <div className="flex items-center gap-2 border-b border-destructive/30 bg-destructive/10 px-4 py-1.5 text-xs text-destructive">
+            <AlertCircle className="size-3.5 shrink-0" />
+            <span className="min-w-0 flex-1 truncate">
+              有 {dirtyErrorEntries.length} 处修改保存失败：
+              {dirtyErrorEntries.map(([id, msg]) => `${id}（${msg}）`).join("；")}
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-6 border-destructive/40 px-2 text-xs text-destructive hover:bg-destructive/10"
+              onClick={() => void flushAllDirty()}
+            >
+              重试保存
+            </Button>
+          </div>
+        )}
         <Outlet />
       </main>
 

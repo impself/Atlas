@@ -1,7 +1,8 @@
 import { useEffect } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { message } from "@tauri-apps/plugin-dialog";
+import { confirm, message } from "@tauri-apps/plugin-dialog";
+import { commands } from "@/bindings";
 import { toIpcError } from "@/lib/ipc";
 import { flushAllDirty, useDirtyStore, type DirtyEntry } from "@/stores/dirty";
 
@@ -60,9 +61,45 @@ export function useCloseGuard(): void {
           const snapshot = { ...useDirtyStore.getState().pending };
           const failures = await flushAllDirty(Object.entries(snapshot));
           if (failures.length > 0) {
-            // 托盘退出时窗口可能处于隐藏态，必须先拉回前台再弹错让用户可见
+            const notFound = failures.filter(
+              ({ error }) => toIpcError(error).code === "not_found",
+            );
+            const others = failures.filter(
+              ({ error }) => toIpcError(error).code !== "not_found",
+            );
+            // 托盘退出时窗口可能处于隐藏态，必须先拉回前台再弹窗让用户可见
             if (mode === "quit") {
               await revealWindow();
+            }
+            if (others.length === 0 && notFound.length > 0) {
+              const details = notFound
+                .map(({ id, error }) => `- ${id}: ${toIpcError(error).message}`)
+                .join("\n");
+              const shouldDiscard = await confirm(
+                `有 ${notFound.length} 条记录已不存在（可能已被删除），无法继续保存。\n${details}\n\n是否放弃这些未保存修改并继续${actionLabel}？`,
+                {
+                  title: DIALOG_TITLE,
+                  kind: "warning",
+                  okLabel: `放弃并${actionLabel}`,
+                  cancelLabel: "取消",
+                },
+              );
+              if (shouldDiscard) {
+                const store = useDirtyStore.getState();
+                for (const { id } of notFound) {
+                  store.discard(id);
+                }
+                if (Object.keys(useDirtyStore.getState().pending).length === 0) {
+                  if (mode === "quit") {
+                    await appWindow.destroy();
+                  } else {
+                    await appWindow.hide();
+                  }
+                  return;
+                }
+                continue;
+              }
+              return;
             }
             const details = failures
               .map(({ id, error }) => `- ${id}: ${toIpcError(error).message}`)
@@ -100,6 +137,10 @@ export function useCloseGuard(): void {
     });
 
     const unlistenQuitPromise = listen(TRAY_QUIT_EVENT, () => {
+      // 立即向后端回传存活 ACK，避免渲染进程弹窗或保存期间被误判卡死而强杀
+      void commands.ackQuitRequest().catch(() => {
+        // ACK 仅用于防卡死超时，即使失败也继续执行防丢退出流程
+      });
       void flushAndFinish("quit");
     });
 

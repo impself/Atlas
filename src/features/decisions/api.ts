@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   commands,
   type CreateDecisionInput,
+  type Decision,
   type UpdateDecisionInput,
 } from "@/bindings";
 import { callIpc } from "@/lib/ipc";
@@ -31,7 +32,11 @@ export function useUpdateDecision() {
   return useMutation({
     mutationFn: ({ id, input }: { id: string; input: UpdateDecisionInput }) =>
       callIpc(() => commands.updateDecision(id, input)),
-    onSuccess: () => {
+    onSuccess: (updated) => {
+      queryClient.setQueryData<Decision[]>(
+        queryKeys.decisions.project(updated.project_id),
+        (prev) => (prev ? prev.map((item) => (item.id === updated.id ? updated : item)) : prev),
+      );
       void queryClient.invalidateQueries({ queryKey: queryKeys.decisions.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
     },

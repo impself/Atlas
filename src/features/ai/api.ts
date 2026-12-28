@@ -7,7 +7,7 @@ const AI_CONFIG_KEY = ["ai", "config"] as const;
 export function useAiConfig() {
   return useQuery({
     queryKey: AI_CONFIG_KEY,
-    queryFn: () => commands.getAiConfig(),
+    queryFn: () => callIpc(() => commands.getAiConfig()),
   });
 }
 
