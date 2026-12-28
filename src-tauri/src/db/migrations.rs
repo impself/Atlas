@@ -6,6 +6,9 @@
 
 use rusqlite_migration::{M, Migrations};
 
+/// 当前最新迁移版本号，供 `Db::open` 与备份/归档校验共用单一真源。
+pub const LATEST_VERSION: usize = 13;
+
 /// 全部迁移，按版本号升序排列。
 pub fn all() -> Migrations<'static> {
     // include_str! 在编译期把 SQL 文件原样嵌入二进制：发布后不依赖磁盘上的脚本文件
@@ -22,6 +25,7 @@ pub fn all() -> Migrations<'static> {
         M::up(include_str!("migrations/010_kb_note_skills.sql")),
         M::up(include_str!("migrations/011_prompt_categories.sql")),
         M::up(include_str!("migrations/012_prompts.sql")),
+        M::up(include_str!("migrations/013_search_index_v2.sql")),
     ])
 }
 
@@ -32,7 +36,7 @@ mod tests {
     use rusqlite_migration::SchemaVersion;
 
     /// 当前最新迁移的版本号，每新增一个迁移脚本就 +1。
-    const LATEST: usize = 12;
+    const LATEST: usize = super::LATEST_VERSION;
 
     /// 每个测试独享一个内存库。
     /// rusqlite 内置的 SQLite 在编译期已默认开启外键（`SQLITE_DEFAULT_FOREIGN_KEYS=1`），
@@ -521,9 +525,9 @@ mod tests {
     fn index_two_pitfall_docs(conn: &Connection) {
         exec(
             conn,
-            "INSERT INTO search_fts (entity_type, entity_id, project_id, title, body) VALUES
-                ('pitfall', 'f1', 'p1', 'Go 内存泄漏排查', 'runtime error: invalid memory address'),
-                ('pitfall', 'f2', NULL, 'Rust 死锁', 'mutex poisoned; 进度 100%')",
+            "INSERT INTO search_docs (entity_type, entity_id, project_id, title, updated_at, body) VALUES
+                ('pitfall', 'f1', 'p1', 'Go 内存泄漏排查', '2026-12-26T00:00:00.000Z', 'runtime error: invalid memory address'),
+                ('pitfall', 'f2', NULL, 'Rust 死锁', '2026-12-26T00:00:00.000Z', 'mutex poisoned; 进度 100%')",
         )
         .expect("index docs");
     }
@@ -534,27 +538,38 @@ mod tests {
         index_two_pitfall_docs(&conn);
         let hits = |sql: &str| scalar_list(&conn, sql);
 
-        // ≥ 3 个字符的词走 MATCH，可命中任意连续子串；ASCII 不区分大小写；含 % 也可作为短语查询
+        // ≥ 3 个字符的词走外接内容 search_fts 的 trigram MATCH
         assert_eq!(
-            hits(r#"SELECT entity_id FROM search_fts WHERE search_fts MATCH '"内存泄"'"#),
+            hits(
+                r#"SELECT d.entity_id FROM search_fts JOIN search_docs d ON d.id = search_fts.rowid WHERE search_fts MATCH '"内存泄"'"#
+            ),
             ["f1"]
         );
         assert_eq!(
-            hits(r#"SELECT entity_id FROM search_fts WHERE search_fts MATCH '"memory addr"'"#),
+            hits(
+                r#"SELECT d.entity_id FROM search_fts JOIN search_docs d ON d.id = search_fts.rowid WHERE search_fts MATCH '"memory addr"'"#
+            ),
             ["f1"]
         );
         assert_eq!(
-            hits(r#"SELECT entity_id FROM search_fts WHERE search_fts MATCH '"RUST"'"#),
+            hits(
+                r#"SELECT d.entity_id FROM search_fts JOIN search_docs d ON d.id = search_fts.rowid WHERE search_fts MATCH '"RUST"'"#
+            ),
             ["f2"]
         );
         assert_eq!(
-            hits(r#"SELECT entity_id FROM search_fts WHERE search_fts MATCH '"100%"'"#),
+            hits(
+                r#"SELECT d.entity_id FROM search_fts JOIN search_docs d ON d.id = search_fts.rowid WHERE search_fts MATCH '"100%"'"#
+            ),
             ["f2"]
         );
 
-        // 不足 3 个字符时 MATCH 查不到任何行：这正是 SearchService 要对短词改走 LIKE 的原因
+        // 不足 3 个字符时 MATCH 查不到任何行：由 SearchService 改走 search_grams 交错三元组
         assert!(
-            hits(r#"SELECT entity_id FROM search_fts WHERE search_fts MATCH '"锁"'"#).is_empty()
+            hits(
+                r#"SELECT d.entity_id FROM search_fts JOIN search_docs d ON d.id = search_fts.rowid WHERE search_fts MATCH '"锁"'"#
+            )
+            .is_empty()
         );
     }
 
@@ -564,23 +579,21 @@ mod tests {
         index_two_pitfall_docs(&conn);
         let hits = |sql: &str| scalar_list(&conn, sql);
 
-        // LIKE 默认不区分 ASCII 大小写，中英文短词都能做子串匹配
+        // search_docs 上的 LIKE 兜底仍然可用
         assert_eq!(
-            hits(r"SELECT entity_id FROM search_fts WHERE title LIKE '%Go%' ESCAPE '\'"),
+            hits(r"SELECT entity_id FROM search_docs WHERE title LIKE '%Go%' ESCAPE '\'"),
             ["f1"]
         );
         assert_eq!(
-            hits(r"SELECT entity_id FROM search_fts WHERE title LIKE '%死锁%' ESCAPE '\'"),
+            hits(r"SELECT entity_id FROM search_docs WHERE title LIKE '%死锁%' ESCAPE '\'"),
             ["f2"]
         );
-        // % 与 _ 是 LIKE 的通配符；要按字面匹配必须用 ESCAPE 转义
         assert_eq!(
-            hits(r"SELECT entity_id FROM search_fts WHERE body LIKE '%100\%%' ESCAPE '\'"),
+            hits(r"SELECT entity_id FROM search_docs WHERE body LIKE '%100\%%' ESCAPE '\'"),
             ["f2"]
         );
-        // 不转义时 '100%' 里的 % 被当成"任意内容"，语义已经变了（此处恰好同样命中，属于巧合）
         assert_eq!(
-            hits(r"SELECT entity_id FROM search_fts WHERE body LIKE '%100%'"),
+            hits(r"SELECT entity_id FROM search_docs WHERE body LIKE '%100%'"),
             ["f2"]
         );
     }

@@ -21,6 +21,7 @@ use crate::domain::{
     },
     now_utc_rfc3339,
     pitfall::PitfallSkillRef,
+    sanitize_file_stem,
 };
 use crate::services::{
     asset_service::{ASSET_DIR_NAME, AssetService, extract_asset_refs, is_safe_single_segment},
@@ -280,7 +281,11 @@ impl KbService {
                 KbNoteSort::UpdatedDesc => "ORDER BY n.updated_at DESC, n.id ASC",
                 KbNoteSort::AccessedDesc => "ORDER BY n.last_accessed_at DESC, n.id ASC",
             };
-            let sql = format!("SELECT {NOTE_COLUMNS} FROM kb_notes n {where_sql} {order_sql}");
+            let sql = format!(
+                "SELECT n.id, n.folder_id, n.title, '' AS content_md,
+                        n.is_favorite, n.last_accessed_at, n.created_at, n.updated_at
+                 FROM kb_notes n {where_sql} {order_sql}"
+            );
             let mut stmt = conn.prepare(&sql)?;
             let mut notes = stmt
                 .query_map(params_from_iter(values), row_to_note)?
@@ -490,14 +495,14 @@ impl KbService {
         })
     }
 
-    /// 导出整个知识库目录（含子目录层次与引用图片），目标已有同名文件时报错拒绝静默覆盖。
+    /// 导出指定知识库目录（含子目录层次与引用图片）：
+    /// 仅读取目标子树笔记、先写同级暂存目录再原子切换（失败零残留），并处理清洗重名与保留名。
     pub fn export_folder_markdown(
         &self,
         folder_id: Option<String>,
         dest_dir: &Path,
     ) -> AppResult<KbExportResult> {
         let folders = self.list_folders()?;
-        let all_notes = self.list_notes(KbNoteFilter::default())?;
         let root_id = clean_nullable(folder_id);
         let export_root = match root_id.as_deref() {
             Some(fid) => {
@@ -505,44 +510,115 @@ impl KbService {
                     .iter()
                     .find(|f| f.id == fid)
                     .ok_or_else(|| AppError::NotFound(format!("文件夹不存在: {fid}")))?;
-                dest_dir.join(sanitize_stem(&folder.name))
+                dest_dir.join(sanitize_file_stem(&folder.name, "untitled"))
             }
             None => dest_dir.join("Atlas-知识库"),
         };
-        fs::create_dir_all(&export_root)
-            .map_err(|err| AppError::Internal(format!("创建导出目录失败: {err}")))?;
-
-        let mut exported_count: u32 = 0;
-        let mut copied_assets: u32 = 0;
-        let assets_src = self.assets.assets_dir();
-
-        // 递归写目录和笔记
-        let mut stack: Vec<(Option<String>, PathBuf)> = vec![(root_id, export_root.clone())];
-        while let Some((current_fid, current_dir)) = stack.pop() {
-            fs::create_dir_all(&current_dir)
-                .map_err(|err| AppError::Internal(format!("创建子目录失败: {err}")))?;
-            for note in all_notes.iter().filter(|n| n.folder_id == current_fid) {
-                let file_name = format!("{}.md", sanitize_stem(&note.title));
-                let file_path = current_dir.join(file_name);
-                if file_path.exists() {
-                    return Err(AppError::Conflict(format!(
-                        "目标文件已存在，已中止导出避免覆盖: {}",
-                        file_path.display()
-                    )));
-                }
-                fs::write(&file_path, note.content_md.as_bytes())
-                    .map_err(|err| AppError::Internal(format!("写入笔记失败: {err}")))?;
-                copied_assets +=
-                    copy_referenced_assets(&assets_src, &current_dir, &note.content_md)?;
-                exported_count += 1;
-            }
-            for child in folders.iter().filter(|f| f.parent_id == current_fid) {
-                stack.push((
-                    Some(child.id.clone()),
-                    current_dir.join(sanitize_stem(&child.name)),
-                ));
-            }
+        if export_root.exists() {
+            return Err(AppError::Conflict(format!(
+                "目标导出目录已存在，已中止导出避免覆盖: {}",
+                export_root.display()
+            )));
         }
+
+        // 仅收集目标子树的文件夹 ID 与对应笔记正文，避免全库扫描加载
+        let subtree_ids: Option<Vec<String>> = root_id.as_deref().map(|fid| {
+            let mut collected = Vec::new();
+            let mut stack = vec![fid.to_owned()];
+            while let Some(cur) = stack.pop() {
+                collected.push(cur.clone());
+                for child in folders
+                    .iter()
+                    .filter(|f| f.parent_id.as_deref() == Some(cur.as_str()))
+                {
+                    stack.push(child.id.clone());
+                }
+            }
+            collected
+        });
+        let target_notes: Vec<(Option<String>, String, String)> = self.db.with_conn(|conn| {
+            match subtree_ids {
+                None => {
+                    let mut stmt =
+                        conn.prepare("SELECT folder_id, title, content_md FROM kb_notes")?;
+                    let rows = stmt.query_map([], |row| {
+                        Ok((
+                            row.get::<_, Option<String>>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, String>(2)?,
+                        ))
+                    })?;
+                    Ok::<_, AppError>(rows.collect::<Result<Vec<_>, _>>()?)
+                }
+                Some(ref ids) => {
+                    let placeholders = std::iter::repeat_n("?", ids.len())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let sql = format!(
+                        "SELECT folder_id, title, content_md FROM kb_notes WHERE folder_id IN ({placeholders})"
+                    );
+                    let mut stmt = conn.prepare(&sql)?;
+                    let rows = stmt.query_map(params_from_iter(ids.iter()), |row| {
+                        Ok((
+                            row.get::<_, Option<String>>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, String>(2)?,
+                        ))
+                    })?;
+                    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+                }
+            }
+        })?;
+
+        fs::create_dir_all(dest_dir)
+            .map_err(|err| AppError::Internal(format!("创建导出父目录失败: {err}")))?;
+        let staging_root = dest_dir.join(format!(".atlas-kb-export-{}", Uuid::new_v4()));
+        let write_result = (|| -> AppResult<(u32, u32)> {
+            fs::create_dir_all(&staging_root)
+                .map_err(|err| AppError::Internal(format!("创建导出暂存目录失败: {err}")))?;
+            let mut exported_count: u32 = 0;
+            let mut copied_assets: u32 = 0;
+            let assets_src = self.assets.assets_dir();
+
+            let mut stack: Vec<(Option<String>, PathBuf)> = vec![(root_id, staging_root.clone())];
+            while let Some((current_fid, current_dir)) = stack.pop() {
+                fs::create_dir_all(&current_dir)
+                    .map_err(|err| AppError::Internal(format!("创建子目录失败: {err}")))?;
+                let mut used_names: HashSet<String> = HashSet::new();
+                for (_, title, content_md) in target_notes
+                    .iter()
+                    .filter(|(fid, _, _)| *fid == current_fid)
+                {
+                    let stem = unique_sanitized_name(
+                        &sanitize_file_stem(title, "untitled"),
+                        &mut used_names,
+                        ".md",
+                    );
+                    let file_path = current_dir.join(format!("{stem}.md"));
+                    fs::write(&file_path, content_md.as_bytes())
+                        .map_err(|err| AppError::Internal(format!("写入笔记失败: {err}")))?;
+                    copied_assets += copy_referenced_assets(&assets_src, &current_dir, content_md)?;
+                    exported_count += 1;
+                }
+                let mut used_dirs: HashSet<String> = HashSet::new();
+                for child in folders.iter().filter(|f| f.parent_id == current_fid) {
+                    let dir_name = unique_sanitized_name(
+                        &sanitize_file_stem(&child.name, "untitled"),
+                        &mut used_dirs,
+                        "",
+                    );
+                    stack.push((Some(child.id.clone()), current_dir.join(dir_name)));
+                }
+            }
+            fs::rename(&staging_root, &export_root)
+                .map_err(|err| AppError::Internal(format!("保存导出目录失败: {err}")))?;
+            Ok((exported_count, copied_assets))
+        })();
+
+        if write_result.is_err() {
+            let _ = fs::remove_dir_all(&staging_root);
+        }
+        let (exported_count, copied_assets) = write_result?;
 
         Ok(KbExportResult {
             output_path: export_root.display().to_string(),
@@ -676,16 +752,55 @@ impl KbService {
     }
 }
 
-/// 供 `SearchService::rebuild_index` 复用的全量笔记索引函数。
+/// 供 `SearchService::rebuild_index` 复用的全量笔记索引函数（批量拉取技能与别名，消除 2N+1 查询）。
 pub(crate) fn index_all_notes(tx: &Transaction<'_>) -> AppResult<u32> {
+    let mut skills_by_note: HashMap<String, Vec<String>> = HashMap::new();
+    {
+        let mut skill_stmt = tx.prepare(
+            "SELECT ns.note_id, s.name, s.aliases_json
+             FROM kb_note_skills ns
+             JOIN skills s ON s.id = ns.skill_id",
+        )?;
+        let rows = skill_stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        for row in rows {
+            let (note_id, name, aliases_json) = row?;
+            let bucket = skills_by_note.entry(note_id).or_default();
+            bucket.push(name);
+            bucket.extend(parse_aliases(&aliases_json));
+        }
+    }
+
     let mut stmt = tx.prepare(&format!("SELECT {NOTE_COLUMNS} FROM kb_notes"))?;
-    let mut notes = stmt
+    let notes = stmt
         .query_map([], row_to_note)?
         .collect::<Result<Vec<_>, _>>()?;
     let mut total = 0;
-    for note in &mut notes {
-        note.skills = fetch_single_note_skills(tx, &note.id)?;
-        index_note_in_tx(tx, note)?;
+    for note in &notes {
+        let mut parts = Vec::new();
+        if !note.content_md.is_empty() {
+            parts.push(note.content_md.clone());
+        }
+        if let Some(extra) = skills_by_note.remove(&note.id) {
+            parts.extend(extra);
+        }
+        let body = parts.join("\n");
+        SearchIndexer::insert_fresh(
+            tx,
+            SearchDoc {
+                entity_type: EntityType::Note,
+                entity_id: &note.id,
+                project_id: None,
+                title: &note.title,
+                updated_at: &note.updated_at,
+                body: &body,
+            },
+        )?;
         total += 1;
     }
     Ok(total)
@@ -748,6 +863,7 @@ pub(crate) fn index_note_in_tx(tx: &Transaction<'_>, note: &KbNote) -> AppResult
             entity_id: &note.id,
             project_id: None,
             title: &note.title,
+            updated_at: &note.updated_at,
             body: &body,
         },
     )
@@ -895,6 +1011,16 @@ fn replace_note_skills(tx: &Transaction<'_>, note_id: &str, skill_ids: &[String]
         if sid.is_empty() || !seen.insert(sid) {
             continue;
         }
+        let exists: i64 = tx.query_row(
+            "SELECT count(*) FROM skills WHERE id = ?1",
+            params![sid],
+            |row| row.get(0),
+        )?;
+        if exists == 0 {
+            return Err(AppError::Validation(format!(
+                "关联的技能已不存在（{sid}），请刷新标签后重试"
+            )));
+        }
         tx.execute(
             "INSERT INTO kb_note_skills (note_id, skill_id) VALUES (?1, ?2)",
             params![note_id, sid],
@@ -996,14 +1122,16 @@ fn rewrite_images_on_import(
             || target_raw.starts_with("https://")
             || target_raw.starts_with("data:")
             || target_raw.starts_with("asset:")
-            || target_raw.starts_with('#')
-            || !extract_asset_refs(target_raw).is_empty();
+            || target_raw.starts_with('#');
 
         if should_skip {
             out.push_str(&md[abs_start..=url_end]);
             cursor = url_end + 1;
             continue;
         }
+
+        // 若是导出目录中既有的 assets/<hash>.<ext> 引用：优先从导入目录复制，若目标库已存在则沿用，否则记录缺失
+        let is_atlas_ref = !extract_asset_refs(target_raw).is_empty();
 
         let resolved = base_dir.join(target_raw);
         let safe_path = resolved.canonicalize().ok().filter(|canon| {
@@ -1029,7 +1157,13 @@ fn rewrite_images_on_import(
                 }
             }
             None => {
-                missing.push(target_raw.to_owned());
+                let already_present = is_atlas_ref
+                    && target_raw
+                        .strip_prefix("assets/")
+                        .is_some_and(|name| assets.assets_dir().join(name).is_file());
+                if !already_present {
+                    missing.push(target_raw.to_owned());
+                }
                 out.push_str(&md[abs_start..=url_end]);
             }
         }
@@ -1039,23 +1173,23 @@ fn rewrite_images_on_import(
     out
 }
 
-fn sanitize_stem(name: &str) -> String {
-    let cleaned: String = name
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || matches!(c, '-' | '_' | ' ') {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    let trimmed = cleaned.trim().trim_matches('.');
-    if trimmed.is_empty() {
-        "untitled".to_owned()
-    } else {
-        trimmed.to_owned()
+fn unique_sanitized_name(base: &str, used: &mut HashSet<String>, suffix: &str) -> String {
+    let key = format!("{base}{suffix}").to_lowercase();
+    if used.insert(key) {
+        return base.to_owned();
     }
+    let mut idx = 2usize;
+    loop {
+        let candidate = format!("{base} ({idx})");
+        if used.insert(format!("{candidate}{suffix}").to_lowercase()) {
+            return candidate;
+        }
+        idx += 1;
+    }
+}
+
+fn sanitize_stem(name: &str) -> String {
+    sanitize_file_stem(name, "untitled")
 }
 
 fn escape_like(token: &str) -> String {
@@ -1221,9 +1355,38 @@ mod tests {
         assert_eq!(exp.exported_count, 2);
         assert_eq!(exp.copied_assets, 1);
         assert!(matches!(
-            kb.export_folder_markdown(Some(f1.id), &out_dir),
+            kb.export_folder_markdown(Some(f1.id.clone()), &out_dir),
             Err(AppError::Conflict(_))
         ));
+
+        // 清洗后同名笔记（"a/b" 与 "a:b"）自动消歧，且重新导入导出目录能保留/复制 assets/ 图片
+        let collision_dir = kb
+            .create_folder(CreateKbFolderInput {
+                parent_id: None,
+                name: "CON".into(),
+            })
+            .expect("reserved dir");
+        kb.create_note(CreateKbNoteInput {
+            folder_id: Some(collision_dir.id.clone()),
+            title: "a/b".into(),
+            content_md: "first".into(),
+            skill_ids: vec![],
+        })
+        .expect("n1");
+        kb.create_note(CreateKbNoteInput {
+            folder_id: Some(collision_dir.id.clone()),
+            title: "a:b".into(),
+            content_md: "second".into(),
+            skill_ids: vec![],
+        })
+        .expect("n2");
+        let col_out = root.join("exported_col");
+        let col_exp = kb
+            .export_folder_markdown(Some(collision_dir.id), &col_out)
+            .expect("export collision");
+        assert_eq!(col_exp.exported_count, 2);
+        assert!(col_out.join("_CON").join("a-b.md").is_file());
+        assert!(col_out.join("_CON").join("a-b (2).md").is_file());
 
         // 技能证据包含关联笔记
         let ev = skills.get_evidence(&pg.id).expect("evidence");
