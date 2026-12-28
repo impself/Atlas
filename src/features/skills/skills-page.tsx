@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { SlidingNumber } from "@animate-ui/react/primitives/texts/sliding-number";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Layers, Merge, Plus, Trash2 } from "lucide-react";
 import type { SkillCategory, SkillProficiency, SkillSummary } from "@/bindings";
@@ -15,6 +16,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { trackSpotlightPointer } from "@/components/ui/spotlight-card";
 import {
   Sheet,
   SheetContent,
@@ -186,9 +188,12 @@ export function SkillsPage() {
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-baseline gap-3">
           <h1 className="text-xl font-semibold tracking-tight">技术栈词典</h1>
-          <span className="text-xs text-muted-foreground">
-            {skills.data === undefined ? "" : `${skills.data.length} 项技术栈`}
-          </span>
+          {skills.data !== undefined && (
+            <span className="inline-flex items-baseline gap-1 text-xs text-muted-foreground tabular-nums">
+              <SlidingNumber number={skills.data.length} initiallyStable />
+              <span>项技术栈</span>
+            </span>
+          )}
         </div>
         <form onSubmit={submitCreate} className="flex items-center gap-2">
           <select
@@ -237,7 +242,8 @@ export function SkillsPage() {
                 key={skill.id}
                 type="button"
                 onClick={() => setActiveId(skill.id)}
-                className="flex flex-col gap-1.5 rounded-lg border bg-card p-3.5 text-left transition-colors hover:border-foreground/25"
+                onPointerMove={trackSpotlightPointer}
+                className="atlas-spotlight flex flex-col gap-1.5 rounded-lg border bg-card p-3.5 text-left transition-colors duration-200"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 truncate text-sm font-medium">

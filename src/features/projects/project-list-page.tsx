@@ -1,4 +1,6 @@
 import { useState, type FormEvent } from "react";
+import { SlidingNumber } from "@animate-ui/react/primitives/texts/sliding-number";
+import { motion } from "motion/react";
 import { Link } from "react-router-dom";
 import {
   Bug,
@@ -22,6 +24,8 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Skeleton } from "@/components/ui/skeleton";
+import { SpotlightItem } from "@/components/ui/spotlight-card";
 import { useSkills } from "@/features/skills/api";
 import { toIpcError } from "@/lib/ipc";
 import { formatShortDate, SELECT_CLASS } from "@/lib/labels";
@@ -100,28 +104,42 @@ export function ProjectListPage() {
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-baseline gap-3">
           <h1 className="text-xl font-semibold tracking-tight">项目档案</h1>
-          <span className="text-xs text-muted-foreground">
-            {cards.data === undefined ? "" : `${cards.data.length} 个项目`}
-          </span>
+          {cards.data !== undefined && (
+            <span className="inline-flex items-baseline gap-1 text-xs text-muted-foreground tabular-nums">
+              <SlidingNumber number={cards.data.length} initiallyStable />
+              <span>个项目</span>
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-2">
-          <div className="inline-flex rounded-md border p-0.5">
-            <Button
-              variant={view === "grid" ? "secondary" : "ghost"}
-              size="icon-xs"
-              aria-label="卡片视图"
-              onClick={() => setView("grid")}
-            >
-              <LayoutGrid className="size-3.5" />
-            </Button>
-            <Button
-              variant={view === "list" ? "secondary" : "ghost"}
-              size="icon-xs"
-              aria-label="列表视图"
-              onClick={() => setView("list")}
-            >
-              <List className="size-3.5" />
-            </Button>
+          <div className="inline-flex rounded-md border bg-muted/40 p-0.5">
+            {(
+              [
+                { id: "grid" as const, label: "卡片视图", Icon: LayoutGrid },
+                { id: "list" as const, label: "列表视图", Icon: List },
+              ] as const
+            ).map(({ id, label, Icon }) => {
+              const active = view === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  aria-label={label}
+                  aria-pressed={active}
+                  onClick={() => setView(id)}
+                  className="relative inline-flex size-6 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:text-foreground"
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="project-view-toggle"
+                      transition={{ type: "spring", stiffness: 500, damping: 38 }}
+                      className="absolute inset-0 rounded-sm bg-background shadow-xs"
+                    />
+                  )}
+                  <Icon className="relative z-10 size-3.5" />
+                </button>
+              );
+            })}
           </div>
           <Button size="sm" data-quick-create onClick={() => setDialogOpen(true)}>
             <Plus className="size-4" />
@@ -217,7 +235,24 @@ export function ProjectListPage() {
           操作失败：{formError}
         </p>
       )}
-      {cards.isPending && <p className="text-sm text-muted-foreground">加载中…</p>}
+      {cards.isPending && (
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3" aria-busy="true">
+          {[0, 1, 2].map((idx) => (
+            <div key={idx} className="flex flex-col gap-3 rounded-lg border bg-card p-4">
+              <div className="flex items-center justify-between gap-2">
+                <Skeleton className="h-4 w-32" />
+                <Skeleton className="h-5 w-14 rounded-full" />
+              </div>
+              <Skeleton className="h-3.5 w-full" />
+              <Skeleton className="h-3.5 w-2/3" />
+              <div className="mt-1 flex gap-1.5">
+                <Skeleton className="h-5 w-12" />
+                <Skeleton className="h-5 w-14" />
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
       {cards.isError && (
         <p role="alert" className="text-sm text-destructive">
           项目列表加载失败：{toIpcError(cards.error).message}
@@ -239,9 +274,9 @@ export function ProjectListPage() {
             const visible = badges.slice(0, 5);
             const overflow = badges.length - visible.length;
             return (
-              <li
+              <SpotlightItem
                 key={project.id}
-                className="group relative flex flex-col gap-2.5 rounded-lg border bg-card p-4 transition-colors hover:border-foreground/25"
+                className="group flex flex-col gap-2.5 p-4"
               >
                 <div className="flex items-start justify-between gap-2">
                   <Link
@@ -300,26 +335,26 @@ export function ProjectListPage() {
                   </div>
                 )}
 
-                <div className="mt-auto flex items-center justify-between pt-1 text-[11px] text-muted-foreground">
+                <div className="mt-auto flex items-center justify-between pt-1 text-[11px] text-muted-foreground tabular-nums">
                   <div className="flex items-center gap-3">
                     <span className="inline-flex items-center gap-1" title="踩坑数">
                       <Bug className="size-3" />
-                      {pitfall_count}
+                      <SlidingNumber number={pitfall_count} initiallyStable />
                     </span>
                     <span className="inline-flex items-center gap-1" title="架构决策数">
                       <GitBranch className="size-3" />
-                      {decision_count}
+                      <SlidingNumber number={decision_count} initiallyStable />
                     </span>
                     <span className="inline-flex items-center gap-1" title="收获数">
                       <Sparkles className="size-3" />
-                      {harvest_count}
+                      <SlidingNumber number={harvest_count} initiallyStable />
                     </span>
                   </div>
                   <span>
                     {PROJECT_KIND_LABELS[project.kind]} · {formatShortDate(project.updated_at)}
                   </span>
                 </div>
-              </li>
+              </SpotlightItem>
             );
           })}
         </ul>

@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { SlidingNumber } from "@animate-ui/react/primitives/texts/sliding-number";
 import { useSearchParams } from "react-router-dom";
 import { Bug, Plus, Star } from "lucide-react";
 import type { PitfallSeverity, PitfallStatus } from "@/bindings";
@@ -79,9 +80,12 @@ export function GlobalPitfallsPage() {
       <header className="flex items-baseline justify-between">
         <div className="flex items-baseline gap-3">
           <h1 className="text-xl font-semibold tracking-tight">全局踩坑库</h1>
-          <span className="text-xs text-muted-foreground">
-            {pitfalls.data === undefined ? "" : `${pitfalls.data.length} 条记录`}
-          </span>
+          {pitfalls.data !== undefined && (
+            <span className="inline-flex items-baseline gap-1 text-xs text-muted-foreground tabular-nums">
+              <SlidingNumber number={pitfalls.data.length} initiallyStable />
+              <span>条记录</span>
+            </span>
+          )}
         </div>
       </header>
 

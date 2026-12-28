@@ -28,6 +28,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { trackSpotlightPointer } from "@/components/ui/spotlight-card";
 import { NoteBacklinksPanel } from "@/features/links/note-backlinks-panel";
 import { useSkills } from "@/features/skills/api";
 import { useAutoSave } from "@/hooks/use-auto-save";
@@ -672,7 +673,8 @@ export function KnowledgeBasePage() {
                 key={tpl.id}
                 type="button"
                 onClick={() => void handleCreateFromTemplate(tpl)}
-                className="flex flex-col gap-1 rounded-lg border bg-card p-3 text-left transition-colors hover:border-primary hover:bg-accent/40"
+                onPointerMove={trackSpotlightPointer}
+                className="atlas-spotlight flex flex-col gap-1 rounded-lg border bg-card p-3 text-left transition-colors duration-200 hover:bg-accent/35"
               >
                 <span className="text-sm font-medium">{tpl.label}</span>
                 <span className="text-xs text-muted-foreground">{tpl.description}</span>

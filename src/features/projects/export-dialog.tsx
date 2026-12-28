@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { motion } from "motion/react";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { Check, Copy, Download, FolderOutput } from "lucide-react";
 import type { ExportMode, RenderedMarkdown } from "@/bindings";
@@ -122,33 +123,34 @@ export function ExportDialog({ projectId, projectName, onOpenChange }: ExportDia
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="inline-flex rounded-lg bg-muted p-1">
-            <button
-              type="button"
-              onClick={() => setMode("archive")}
-              className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
-                mode === "archive" ? "bg-background shadow-xs" : "text-muted-foreground"
-              }`}
-            >
-              完整档案
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode("resume_star")}
-              className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
-                mode === "resume_star" ? "bg-background shadow-xs" : "text-muted-foreground"
-              }`}
-            >
-              简历 STAR 素材
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode("interview")}
-              className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
-                mode === "interview" ? "bg-background shadow-xs" : "text-muted-foreground"
-              }`}
-            >
-              面试材料
-            </button>
+            {(
+              [
+                { id: "archive" as const, label: "完整档案" },
+                { id: "resume_star" as const, label: "简历 STAR 素材" },
+                { id: "interview" as const, label: "面试材料" },
+              ] as const
+            ).map((item) => {
+              const active = mode === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setMode(item.id)}
+                  className={`relative rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                    active ? "text-foreground" : "text-muted-foreground hover:text-foreground/80"
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="export-mode-pill"
+                      transition={{ type: "spring", stiffness: 500, damping: 38 }}
+                      className="absolute inset-0 rounded-md bg-background shadow-xs"
+                    />
+                  )}
+                  <span className="relative z-10">{item.label}</span>
+                </button>
+              );
+            })}
           </div>
           <span className="text-xs text-muted-foreground">
             {assetCount > 0 ? `引用 ${assetCount} 张本地图片` : "未引用本地图片"}

@@ -1,4 +1,5 @@
 import { useEffect, useMemo } from "react";
+import { motion } from "motion/react";
 import { matchPath, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   BookOpen,
@@ -87,8 +88,8 @@ export function AppShell() {
 
   const linkClass = ({ isActive }: { isActive: boolean }) =>
     cn(
-      "flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
-      isActive && "bg-sidebar-accent font-medium text-sidebar-accent-foreground",
+      "relative flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm text-sidebar-foreground/78 transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground",
+      isActive && "font-medium text-sidebar-accent-foreground",
       collapsed && "justify-center px-0",
     );
 
@@ -135,8 +136,19 @@ export function AppShell() {
         <nav className="flex flex-col gap-0.5 px-2 py-1">
           {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
             <NavLink key={to} to={to} title={label} className={linkClass}>
-              <Icon className="size-4 shrink-0" />
-              {!collapsed && <span className="truncate">{label}</span>}
+              {({ isActive }) => (
+                <>
+                  {isActive && (
+                    <motion.span
+                      layoutId="atlas-nav-active-pill"
+                      transition={{ type: "spring", stiffness: 460, damping: 36 }}
+                      className="pointer-events-none absolute inset-0 rounded-md bg-sidebar-accent shadow-xs"
+                    />
+                  )}
+                  <Icon className="relative z-10 size-4 shrink-0" />
+                  {!collapsed && <span className="relative z-10 truncate">{label}</span>}
+                </>
+              )}
             </NavLink>
           ))}
         </nav>

@@ -309,3 +309,11 @@
   - 工程不变量扫描：非生成 TS/TSX 中零 `@ts-ignore` / `eslint-disable` / `any`，生产 Rust（`#[cfg(test)]` 之前）零 `.unwrap()` / `.expect()` / `panic!()` / `todo!()`。
   - 独立桌面构建：`pnpm tauri build --debug --no-bundle` 成功生成 `src-tauri/target/debug/atlas.exe`；启动冒烟 `ALIVE=True TITLE='Atlas'`（因 Windows `SHGetKnownFolderPath` 不读 `$env:APPDATA`，本次启动实际将本机 `com.atlas.desktop` 中的既有数据库安全生成迁移前强备 `backups/pre-migration/atlas-20261228-051810.db` 并自动升级至 v10、产出 `backups/daily/atlas-20261228.db`）。
 - **待用户拍板**：`A2.5`（Mermaid SVG 渲染预览）需新增第三方依赖 `mermaid`，按规范保留未勾选（当前完整保留 ` ```mermaid ` 代码块原文与导出）。
+
+## 2026-12-28 — 前端质感与微交互升级（Animate UI + Motion + React Bits 光斑）
+
+- **依赖引入（经用户明确许可）**：新增 `motion@15.0.3` 与 `@animate-ui/react@2.5.2`（均原生兼容 React 19、`radix-ui` 1.10 与严格无外链 CSP）；`reactbits.dev` Registry 端点因网络中断不可达，按 React Bits `SpotlightCard` 标准 CSS 变量方案在本地封装零重渲染版本。
+- **设计令牌与浏览器细节**：更新 [index.css](../src/index.css)（双层冷灰蓝中性层次、石墨蓝聚焦环、`::selection`、`caret-color`、亮/暗双主题细长滚动条、`atlas-spotlight` 与 `prefers-reduced-motion` 保护）；[main.tsx](../src/main.tsx) 顶层包裹 `<MotionConfig reducedMotion="user">`。
+- **UI 原语升级**：[tabs.tsx](../src/components/ui/tabs.tsx)、[dialog.tsx](../src/components/ui/dialog.tsx)、[sheet.tsx](../src/components/ui/sheet.tsx) 切换至 `@animate-ui/react/primitives/radix-ui/*`（保留完整 Radix 无障碍键盘行为，`Tabs` 内置平滑滑动指示器，`Sheet` 启用 `data-side="right"` 抽屉滑入滑出，移除与 Motion 冲突的 Tailwind `animate-in/out` 类）；新增 [spotlight-card.tsx](../src/components/ui/spotlight-card.tsx) 与 [skeleton.tsx](../src/components/ui/skeleton.tsx)。
+- **工作台微交互**：[layout.tsx](../src/app/layout.tsx) 侧栏一级导航、[project-list-page.tsx](../src/features/projects/project-list-page.tsx) 视图切换与 [export-dialog.tsx](../src/features/projects/export-dialog.tsx) 三模式切换接入 `motion` `layoutId` 滑块；项目列表/踩坑库/技术词典计数接入 `@animate-ui/react` `SlidingNumber`（`tabular-nums`）；项目网格、技术卡片与知识库模板卡片复用 `SpotlightItem` / `trackSpotlightPointer`；[pitfall-drawer.tsx](../src/features/pitfalls/pitfall-drawer.tsx) 渐进折叠区接入 `AutoHeight`；[save-indicator.tsx](../src/components/save-indicator.tsx) 接入 `AnimatePresence` 柔和淡入淡出。
+- **验证**：`pnpm typecheck`、`pnpm lint`（0 错误 0 警告）、`pnpm build` 通过（`dist/assets/index-BW-TYWl5.js 1,630.28 kB`）；`impeccable detect` 仅报出既有 Markdown `blockquote` 样式的 1 条 `warning`（`border-left: 3px solid var(--border)`，非卡片装饰，予以保留）。

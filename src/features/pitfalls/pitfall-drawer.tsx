@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AutoHeight } from "@animate-ui/react/primitives/effects/auto-height";
 import { useNavigate } from "react-router-dom";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { BookOpen, ChevronDown, ChevronRight, ExternalLink, Sparkles, Star, Trash2 } from "lucide-react";
@@ -416,15 +417,17 @@ export function PitfallDrawer({
                       <span className="text-[11px] opacity-70">（记录尝试、观察与判断）</span>
                     )}
                   </button>
-                  {showInvestigation && (
-                    <MarkdownEditor
-                      docKey={`pitfall:${pitfall.id}:investigation`}
-                      value={draft.investigation_md}
-                      onChange={(investigation_md) => patch({ investigation_md })}
-                      placeholder="记录排查步骤、日志线索与排除的假设…"
-                      compact
-                    />
-                  )}
+                  <AutoHeight deps={[showInvestigation]} transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}>
+                    {showInvestigation && (
+                      <MarkdownEditor
+                        docKey={`pitfall:${pitfall.id}:investigation`}
+                        value={draft.investigation_md}
+                        onChange={(investigation_md) => patch({ investigation_md })}
+                        placeholder="记录排查步骤、日志线索与排除的假设…"
+                        compact
+                      />
+                    )}
+                  </AutoHeight>
                 </section>
 
                 <section className="flex flex-col gap-1.5">
@@ -439,15 +442,17 @@ export function PitfallDrawer({
                       <span className="text-[11px] opacity-70">（open 状态暂空，点击展开补充）</span>
                     )}
                   </button>
-                  {showRootCause && (
-                    <MarkdownEditor
-                      docKey={`pitfall:${pitfall.id}:root`}
-                      value={draft.root_cause_md}
-                      onChange={(root_cause_md) => patch({ root_cause_md })}
-                      placeholder="定位到的底层根因…"
-                      compact
-                    />
-                  )}
+                  <AutoHeight deps={[showRootCause]} transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}>
+                    {showRootCause && (
+                      <MarkdownEditor
+                        docKey={`pitfall:${pitfall.id}:root`}
+                        value={draft.root_cause_md}
+                        onChange={(root_cause_md) => patch({ root_cause_md })}
+                        placeholder="定位到的底层根因…"
+                        compact
+                      />
+                    )}
+                  </AutoHeight>
                 </section>
 
                 <section className="flex flex-col gap-1.5">
@@ -462,15 +467,17 @@ export function PitfallDrawer({
                       <span className="text-[11px] opacity-70">（解决后补充）</span>
                     )}
                   </button>
-                  {showSolution && (
-                    <MarkdownEditor
-                      docKey={`pitfall:${pitfall.id}:solution`}
-                      value={draft.solution_md}
-                      onChange={(solution_md) => patch({ solution_md })}
-                      placeholder="修复步骤、代码片段或临时绕过方案…"
-                      compact
-                    />
-                  )}
+                  <AutoHeight deps={[showSolution]} transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}>
+                    {showSolution && (
+                      <MarkdownEditor
+                        docKey={`pitfall:${pitfall.id}:solution`}
+                        value={draft.solution_md}
+                        onChange={(solution_md) => patch({ solution_md })}
+                        placeholder="修复步骤、代码片段或临时绕过方案…"
+                        compact
+                      />
+                    )}
+                  </AutoHeight>
                 </section>
 
                 <section className="flex flex-col gap-1.5">
@@ -485,15 +492,17 @@ export function PitfallDrawer({
                       <span className="text-[11px] opacity-70">（测试命令、输出、截图与适用条件）</span>
                     )}
                   </button>
-                  {showVerification && (
-                    <MarkdownEditor
-                      docKey={`pitfall:${pitfall.id}:verification`}
-                      value={draft.verification_md}
-                      onChange={(verification_md) => patch({ verification_md })}
-                      placeholder="记录验证命令、通过输出、截图或适用边界…"
-                      compact
-                    />
-                  )}
+                  <AutoHeight deps={[showVerification]} transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}>
+                    {showVerification && (
+                      <MarkdownEditor
+                        docKey={`pitfall:${pitfall.id}:verification`}
+                        value={draft.verification_md}
+                        onChange={(verification_md) => patch({ verification_md })}
+                        placeholder="记录验证命令、通过输出、截图或适用边界…"
+                        compact
+                      />
+                    )}
+                  </AutoHeight>
                 </section>
 
                 {(derivedNotes.data?.length ?? 0) > 0 && (
