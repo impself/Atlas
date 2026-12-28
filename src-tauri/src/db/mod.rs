@@ -29,6 +29,8 @@ pub enum DbError {
     Migration(#[from] rusqlite_migration::Error),
     #[error("快照文件校验未通过，已中止恢复: {0}")]
     CorruptSnapshot(String),
+    #[error("数据库版本 ({actual}) 高于当前应用支持的版本 ({supported})，请升级 Atlas 后再打开")]
+    UnsupportedVersion { actual: usize, supported: usize },
 }
 
 /// 由连接池管理的本地 SQLite 数据库。克隆是廉价的，所有克隆共享同一个连接池。
@@ -42,28 +44,42 @@ pub struct Db {
 
 impl Db {
     /// 在 `data_dir` 下打开（不存在则创建）`atlas.db`：
-    /// 按需做迁移前强备 → 迁移到最新版本 → 做当日热备。
+    /// 清理崩溃残留临时文件 → 按需做迁移前强备（早于切 WAL）→ 迁移到最新版本 → 做当日热备。
     pub fn open(data_dir: &Path) -> Result<Self, DbError> {
         std::fs::create_dir_all(data_dir)?;
         let path = data_dir.join(DB_FILE_NAME);
         let backups = backup::Backups::new(data_dir);
+        let migrations = migrations::all();
+        let mut startup_warnings = cleanup_stale_temp_files(data_dir);
+
+        // 旧库存在时，先用不修改 WAL 模式头的临时连接检查版本并做迁移前强备，
+        // 避免 init_connection 先把旧库改成 WAL 后才备份（且提前拦截更高版本库）。
+        if path.is_file() {
+            let probe = backup::open_existing(&path)?;
+            let raw_version: i64 = probe.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+            if let Ok(ver) = usize::try_from(raw_version)
+                && ver > migrations::LATEST_VERSION
+            {
+                return Err(DbError::UnsupportedVersion {
+                    actual: ver,
+                    supported: migrations::LATEST_VERSION,
+                });
+            }
+            let current = migrations.current_version(&probe)?;
+            if current != SchemaVersion::NoneSet && migrations.pending_migrations(&probe)? > 0 {
+                backups.pre_migration(&path)?;
+            }
+            drop(probe);
+        }
 
         // with_init 对池里每一个新建的连接执行，保证连接级设置不会遗漏
         let manager = SqliteConnectionManager::file(&path).with_init(init_connection);
         let pool = Pool::builder().build(manager)?;
         let mut conn = pool.get()?;
-
-        // 库里已有旧版结构且有新迁移要跑时，先留强备；强备失败就不迁移
-        let migrations = migrations::all();
-        if migrations.current_version(&conn)? != SchemaVersion::NoneSet
-            && migrations.pending_migrations(&conn)? > 0
-        {
-            backups.pre_migration(&path)?;
-        }
         migrations.to_latest(&mut conn)?;
+        drop(conn);
 
         // 当日热备失败不应阻止使用，但不能悄悄吞掉：记下来供设置页展示
-        let mut startup_warnings = Vec::new();
         if let Err(err) = backups.daily(&path) {
             startup_warnings.push(format!("启动热备失败: {err}"));
         }
@@ -181,6 +197,54 @@ fn db_unavailable() -> DbError {
         std::io::ErrorKind::NotConnected,
         "数据库连接池当前不可用",
     ))
+}
+
+/// 启动时回收崩溃/断电遗留的临时文件，并兜底恢复因中断缺失的 `assets` 目录。
+fn cleanup_stale_temp_files(data_dir: &Path) -> Vec<String> {
+    let mut warnings = Vec::new();
+    let live_assets = data_dir.join("assets");
+    let old_assets = data_dir.join("assets.old");
+    let staging_assets = data_dir.join("assets.staging");
+
+    if !live_assets.exists() && old_assets.exists() {
+        match std::fs::rename(&old_assets, &live_assets) {
+            Ok(()) => warnings.push("检测到上次替换中断，已自动恢复原图片目录".into()),
+            Err(err) => warnings.push(format!("检测到缺失图片目录且自动恢复失败: {err}")),
+        }
+    }
+    let _ = std::fs::remove_dir_all(&staging_assets);
+
+    for suffix in [".restoring", ".wal.old", ".shm.old", ".tmp"] {
+        let mut name = data_dir.join(DB_FILE_NAME).into_os_string();
+        name.push(suffix);
+        let path = PathBuf::from(name);
+        if path.is_file() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    for dir in [
+        data_dir.join("assets"),
+        data_dir.join("backups").join("daily"),
+        data_dir.join("backups").join("pre-migration"),
+        data_dir.join("backups").join("manual"),
+    ] {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_file()
+                    && path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.ends_with(".tmp"))
+                {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
+        }
+    }
+
+    warnings
 }
 
 /// 每个连接建立后立即执行的 PRAGMA（AGENTS.md 4.1）。

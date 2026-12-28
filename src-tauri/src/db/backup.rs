@@ -128,31 +128,58 @@ impl Backups {
     /// 用快照安全替换主库（AGENTS.md 4.1 的 WAL 安全恢复流程）。
     ///
     /// 调用方必须先关闭连接池：本函数拿不到池，只能由调用顺序保证。
-    /// `-wal` / `-shm` 须在改名覆盖前移除；若调用方未先释放主库导致改名失败，
-    /// 会尽力清理临时文件并返回错误，但此前已移除的 `-wal` / `-shm` 无法自动还原。
+    /// 改名前先把旧 `-wal` / `-shm` 重命名为 `.wal.old` / `.shm.old`；若主库改名失败，
+    /// 立即把旧日志改回原名，只有新库就位后才删除旧日志，防止失败时丢失未 checkpoint 提交。
     pub fn restore(&self, snapshot_path: &Path, live_db: &Path) -> Result<(), DbError> {
-        verify_integrity(snapshot_path)?;
+        verify_atlas_db_file(snapshot_path)?;
 
         // 先拷到同目录的临时文件，再改名覆盖：同目录内的 rename 在各平台上都是原子的
         let staging = append_suffix(live_db, ".restoring");
         fs::copy(snapshot_path, &staging)?;
 
-        let result = (|| -> Result<(), DbError> {
-            // 旧库遗留的 -wal / -shm 不能落到新文件上，否则 SQLite 会按旧日志重放、导致页校验失败
-            for suffix in ["-wal", "-shm"] {
-                let leftover = append_suffix(live_db, suffix);
-                if leftover.exists() {
-                    fs::remove_file(&leftover)?;
+        let wal = append_suffix(live_db, "-wal");
+        let shm = append_suffix(live_db, "-shm");
+        let wal_old = append_suffix(live_db, ".wal.old");
+        let shm_old = append_suffix(live_db, ".shm.old");
+        let _ = fs::remove_file(&wal_old);
+        let _ = fs::remove_file(&shm_old);
+
+        let moved_wal = if wal.exists() {
+            fs::rename(&wal, &wal_old)?;
+            true
+        } else {
+            false
+        };
+        let moved_shm = if shm.exists() {
+            if let Err(err) = fs::rename(&shm, &shm_old) {
+                if moved_wal {
+                    let _ = fs::rename(&wal_old, &wal);
                 }
+                let _ = fs::remove_file(&staging);
+                return Err(err.into());
             }
-            fs::rename(&staging, live_db)?;
-            Ok(())
-        })();
-        if result.is_err() {
-            // 失败路径尽力清理临时文件，不覆盖原始错误
+            true
+        } else {
+            false
+        };
+
+        if let Err(err) = fs::rename(&staging, live_db) {
+            if moved_wal {
+                let _ = fs::rename(&wal_old, &wal);
+            }
+            if moved_shm {
+                let _ = fs::rename(&shm_old, &shm);
+            }
             let _ = fs::remove_file(&staging);
+            return Err(err.into());
         }
-        result
+        if moved_wal {
+            let _ = fs::remove_file(&wal_old);
+        }
+        if moved_shm {
+            let _ = fs::remove_file(&shm_old);
+        }
+        Ok(())
     }
 }
 
@@ -177,7 +204,7 @@ fn snapshot_name(live_db: &Path, format: &str) -> String {
 /// `Connection::open` 默认带 `CREATE`：若误传不存在的路径，会凭空新建空库并让
 /// `PRAGMA integrity_check` 返回 `"ok"`，后续恢复流程就会用空库覆盖主库。
 /// 仍保留读写标志，避免以只读方式打开缺少 `-shm` 的 WAL 库出现不确定行为。
-fn open_existing(path: &Path) -> Result<Connection, DbError> {
+pub(crate) fn open_existing(path: &Path) -> Result<Connection, DbError> {
     if !path.is_file() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::NotFound,
@@ -216,14 +243,154 @@ fn snapshot(live_db: &Path, target: &Path) -> Result<(), DbError> {
     result
 }
 
-/// 确认快照是一个已存在且完好的数据库，否则拒绝用它覆盖主库。
-fn verify_integrity(snapshot_path: &Path) -> Result<(), DbError> {
+const REQUIRED_TABLE_COLUMNS: &[(&str, &[&str])] = &[
+    (
+        "projects",
+        &[
+            "id",
+            "name",
+            "summary",
+            "overview_md",
+            "responsibilities_md",
+            "intro_short_md",
+            "intro_long_md",
+            "resume_md",
+            "architecture_md",
+            "local_repo_path",
+            "status",
+            "pinned",
+            "created_at",
+            "updated_at",
+        ],
+    ),
+    ("skills", &["id", "name", "aliases_json", "category"]),
+    ("project_skills", &["project_id", "skill_id", "role_note"]),
+    (
+        "entity_links",
+        &["source_type", "source_id", "target_type", "target_id"],
+    ),
+    (
+        "pitfalls",
+        &[
+            "id",
+            "project_id",
+            "title",
+            "status",
+            "symptom_md",
+            "investigation_md",
+            "root_cause_md",
+            "solution_md",
+            "verification_md",
+            "is_interview_focus",
+        ],
+    ),
+    ("pitfall_skills", &["pitfall_id", "skill_id"]),
+    (
+        "decisions",
+        &["id", "project_id", "title", "decided_on", "status"],
+    ),
+    (
+        "harvests",
+        &[
+            "id",
+            "project_id",
+            "kind",
+            "title",
+            "evidence_md",
+            "resume_line",
+            "is_interview_focus",
+        ],
+    ),
+    (
+        "interview_questions",
+        &["id", "project_id", "question", "category", "mastery_status"],
+    ),
+    ("kb_folders", &["id", "parent_id", "name", "sort_order"]),
+    (
+        "kb_notes",
+        &["id", "folder_id", "title", "content_md", "is_favorite"],
+    ),
+    ("kb_note_skills", &["note_id", "skill_id"]),
+    ("prompt_categories", &["id", "parent_id", "name"]),
+    ("prompts", &["id", "category_id", "title", "content"]),
+    (
+        "search_docs",
+        &[
+            "id",
+            "entity_type",
+            "entity_id",
+            "project_id",
+            "title",
+            "updated_at",
+            "body",
+        ],
+    ),
+    ("search_fts", &["title", "body"]),
+    ("search_grams", &["gt", "gb"]),
+];
+
+fn verify_schema_contract(conn: &Connection) -> Result<(), DbError> {
+    for (table, columns) in REQUIRED_TABLE_COLUMNS {
+        let mut stmt = conn.prepare(&format!("PRAGMA table_info('{table}')"))?;
+        let actual: std::collections::HashSet<String> = stmt
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<Result<_, _>>()?;
+        if actual.is_empty() {
+            return Err(DbError::CorruptSnapshot(format!(
+                "缺少必需的 Atlas 数据表: {table}"
+            )));
+        }
+        for col in *columns {
+            if !actual.contains(*col) {
+                return Err(DbError::CorruptSnapshot(format!(
+                    "数据表 {table} 缺少必需字段: {col}"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 确认快照/归档数据库是一个已存在、完好且结构与当前 Atlas 兼容的 SQLite 文件。
+///
+/// - 拒绝 `user_version == 0`（非 Atlas 迁移库）与 `user_version > LATEST_VERSION`（高版本不兼容库）；
+/// - 旧版本（`1..LATEST_VERSION`）先拷贝到临时文件试跑迁移，确保替换后主库启动不会失败；
+/// - 校验全部核心表与关键字段集合，防止恰好同名 `projects` 表的外来库覆盖主库。
+pub fn verify_atlas_db_file(snapshot_path: &Path) -> Result<(), DbError> {
     let conn = open_existing(snapshot_path)?;
     let verdict: String = conn.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
-    if verdict == "ok" {
-        return Ok(());
+    if verdict != "ok" {
+        return Err(DbError::CorruptSnapshot(verdict));
     }
-    Err(DbError::CorruptSnapshot(verdict))
+    let user_version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if user_version <= 0 {
+        return Err(DbError::CorruptSnapshot(
+            "不是有效的 Atlas 数据库（缺少迁移版本标记）".into(),
+        ));
+    }
+    let version = usize::try_from(user_version)
+        .map_err(|_| DbError::CorruptSnapshot("数据库版本号异常".into()))?;
+    if version > super::migrations::LATEST_VERSION {
+        return Err(DbError::UnsupportedVersion {
+            actual: version,
+            supported: super::migrations::LATEST_VERSION,
+        });
+    }
+    if version == super::migrations::LATEST_VERSION {
+        return verify_schema_contract(&conn);
+    }
+
+    // 低版本快照：复制至临时文件试跑迁移，确认升级无误且表结构满足契约
+    let scratch = std::env::temp_dir().join(format!("atlas-verify-{}.db", uuid::Uuid::new_v4()));
+    let _ = fs::remove_file(&scratch);
+    fs::copy(snapshot_path, &scratch)?;
+    let check_result = (|| -> Result<(), DbError> {
+        let mut scratch_conn = open_existing(&scratch)?;
+        super::migrations::all().to_latest(&mut scratch_conn)?;
+        verify_schema_contract(&scratch_conn)
+    })();
+    let _ = fs::remove_file(&scratch);
+    check_result
 }
 
 #[cfg(test)]
@@ -442,6 +609,44 @@ mod tests {
 
         let db = Db::open(&data_dir).expect("reopen db");
         assert_eq!(project_names(&db), ["不能丢"], "恢复失败时主库必须原样保留");
+        drop(db);
+
+        fs::remove_dir_all(&root).expect("clean up");
+    }
+
+    #[test]
+    fn db_open_rejects_future_schema_version_and_cleans_stale_temps() {
+        let root = temp_root();
+        let data_dir = root.join("data");
+        fs::create_dir_all(&data_dir).expect("data dir");
+
+        let future = rusqlite::Connection::open(data_dir.join(DB_FILE_NAME)).expect("open future");
+        future
+            .pragma_update(None, "user_version", 999_i64)
+            .expect("set version");
+        drop(future);
+        assert!(matches!(
+            Db::open(&data_dir),
+            Err(DbError::UnsupportedVersion { actual: 999, .. })
+        ));
+
+        // 模拟上次换图中断留下的 assets.old 和残留临时文件
+        fs::remove_file(data_dir.join(DB_FILE_NAME)).expect("rm future");
+        fs::create_dir_all(data_dir.join("assets.old")).expect("assets.old");
+        fs::write(data_dir.join("assets.old").join("keep.png"), b"png").expect("keep png");
+        fs::write(data_dir.join("atlas.db.restoring"), b"junk").expect("restoring");
+        fs::write(data_dir.join("atlas.db.wal.old"), b"wal").expect("wal old");
+
+        let db = Db::open(&data_dir).expect("open fresh");
+        assert!(data_dir.join("assets").join("keep.png").is_file());
+        assert!(!data_dir.join("assets.old").exists());
+        assert!(!data_dir.join("atlas.db.restoring").exists());
+        assert!(!data_dir.join("atlas.db.wal.old").exists());
+        assert!(
+            db.startup_warnings()
+                .iter()
+                .any(|w| w.contains("自动恢复原图片目录"))
+        );
         drop(db);
 
         fs::remove_dir_all(&root).expect("clean up");

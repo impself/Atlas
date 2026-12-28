@@ -63,10 +63,10 @@ fn render_archive(bundle: &ProjectExportBundle) -> String {
     out.push_str(&format!("status: {}\n", p.status.as_str()));
     out.push_str(&format!("kind: {}\n", p.kind.as_str()));
     if let Some(start) = &p.start_date {
-        out.push_str(&format!("start_date: {start}\n"));
+        out.push_str(&format!("start_date: {}\n", yaml_quote(start)));
     }
     if let Some(end) = &p.end_date {
-        out.push_str(&format!("end_date: {end}\n"));
+        out.push_str(&format!("end_date: {}\n", yaml_quote(end)));
     }
     if let Some(repo) = &p.repo_url {
         out.push_str(&format!("repo_url: {}\n", yaml_quote(repo)));
@@ -83,7 +83,7 @@ fn render_archive(bundle: &ProjectExportBundle) -> String {
             .join(", ");
         out.push_str(&format!("skills: [{names}]\n"));
     }
-    out.push_str(&format!("updated_at: {}\n", p.updated_at));
+    out.push_str(&format!("updated_at: {}\n", yaml_quote(&p.updated_at)));
     out.push_str("---\n\n");
 
     out.push_str(&format!("# {}\n\n", p.name));
@@ -435,7 +435,23 @@ fn push_star_line(out: &mut String, label: &str, body: &str) {
 }
 
 fn yaml_quote(value: &str) -> String {
-    format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => {
+                out.push_str(&format!("\\u{:04x}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 fn escape_table_cell(value: &str) -> String {

@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use rusqlite::{Connection, OpenFlags, backup::Backup};
+use rusqlite::{Connection, backup::Backup};
 use serde::Serialize;
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
@@ -16,6 +16,7 @@ use crate::domain::{
     error::{AppError, AppResult},
     interview::InterviewQuestionFilter,
     pitfall::PitfallFilter,
+    sanitize_file_stem,
 };
 use crate::exporter::markdown::{
     ExportMode, ProjectExportBundle, RenderedMarkdown, render_project_markdown,
@@ -113,7 +114,7 @@ impl ExportService {
             });
         }
 
-        let dir_name = sanitize_file_stem(&bundle.project.name);
+        let dir_name = sanitize_file_stem(&bundle.project.name, "atlas-project");
         let export_dir = dest_path.join(&dir_name);
         fs::create_dir_all(&export_dir)
             .map_err(|err| AppError::Internal(format!("创建导出目录失败: {err}")))?;
@@ -159,10 +160,8 @@ impl ExportService {
             fs::create_dir_all(parent)
                 .map_err(|err| AppError::Internal(format!("创建归档目录失败: {err}")))?;
         }
-        let temp_dir = std::env::temp_dir().join(format!("atlas-zip-out-{}", uuid::Uuid::new_v4()));
-        fs::create_dir_all(&temp_dir)
-            .map_err(|err| AppError::Internal(format!("创建临时目录失败: {err}")))?;
-        let snap_path = temp_dir.join(DB_FILE_NAME);
+        let temp_dir = TempDirGuard::new("atlas-zip-out")?;
+        let snap_path = temp_dir.path().join(DB_FILE_NAME);
         let mut staging_name = dest_zip.as_os_str().to_os_string();
         staging_name.push(".tmp");
         let staging_zip = PathBuf::from(staging_name);
@@ -212,7 +211,6 @@ impl ExportService {
             Ok(())
         })();
 
-        let _ = fs::remove_dir_all(&temp_dir);
         if result.is_err() {
             let _ = fs::remove_file(&staging_zip);
         }
@@ -228,80 +226,108 @@ impl ExportService {
                 zip_path.display()
             )));
         }
-        let temp_dir = std::env::temp_dir().join(format!("atlas-zip-in-{}", uuid::Uuid::new_v4()));
-        let staged_assets = temp_dir.join(ASSET_DIR_NAME);
-        let staged_db = temp_dir.join(DB_FILE_NAME);
-        let result = (|| -> AppResult<ImportZipResult> {
-            fs::create_dir_all(&staged_assets)
-                .map_err(|err| AppError::Internal(format!("创建解压目录失败: {err}")))?;
+        let _temp_dir = TempDirGuard::new("atlas-zip-in")?;
+        let staged_assets = _temp_dir.path().join(ASSET_DIR_NAME);
+        let staged_db = _temp_dir.path().join(DB_FILE_NAME);
+        fs::create_dir_all(&staged_assets)
+            .map_err(|err| AppError::Internal(format!("创建解压目录失败: {err}")))?;
 
-            let file = File::open(zip_path)
-                .map_err(|err| AppError::Internal(format!("打开归档文件失败: {err}")))?;
-            let mut archive = ZipArchive::new(file)
-                .map_err(|err| AppError::Validation(format!("无效的 zip 归档文件: {err}")))?;
+        let file = File::open(zip_path)
+            .map_err(|err| AppError::Internal(format!("打开归档文件失败: {err}")))?;
+        let mut archive = ZipArchive::new(file)
+            .map_err(|err| AppError::Validation(format!("无效的 zip 归档文件: {err}")))?;
 
-            let mut total_bytes: u64 = 0;
-            let mut has_db = false;
-            let mut asset_count: u32 = 0;
+        let mut total_bytes: u64 = 0;
+        let mut has_db = false;
+        let mut asset_count: u32 = 0;
 
-            for idx in 0..archive.len() {
-                let mut entry = archive
-                    .by_index(idx)
-                    .map_err(|err| AppError::Validation(format!("读取归档条目失败: {err}")))?;
-                if entry.is_dir() {
-                    continue;
-                }
-                let raw_name = entry
-                    .name()
-                    .map_err(|err| AppError::Validation(format!("读取归档文件名失败: {err}")))?
-                    .replace('\\', "/");
-                validate_zip_entry_path(&raw_name)?;
+        for idx in 0..archive.len() {
+            let mut entry = archive
+                .by_index(idx)
+                .map_err(|err| AppError::Validation(format!("读取归档条目失败: {err}")))?;
+            if entry.is_dir() {
+                continue;
+            }
+            let raw_name = entry
+                .name()
+                .map_err(|err| AppError::Validation(format!("读取归档文件名失败: {err}")))?
+                .replace('\\', "/");
+            validate_zip_entry_path(&raw_name)?;
 
-                let (dest_path, max_size) = if raw_name == DB_FILE_NAME {
-                    has_db = true;
-                    (staged_db.clone(), MAX_ZIP_DB_BYTES)
-                } else if let Some(file_name) = raw_name.strip_prefix("assets/") {
-                    asset_count += 1;
-                    (staged_assets.join(file_name), MAX_ZIP_ASSET_BYTES)
-                } else {
-                    return Err(AppError::Validation(format!(
-                        "归档包含未授权路径: {raw_name}"
-                    )));
-                };
+            let (dest_path, max_size) = if raw_name == DB_FILE_NAME {
+                has_db = true;
+                (staged_db.clone(), MAX_ZIP_DB_BYTES)
+            } else if let Some(file_name) = raw_name.strip_prefix("assets/") {
+                asset_count += 1;
+                (staged_assets.join(file_name), MAX_ZIP_ASSET_BYTES)
+            } else {
+                return Err(AppError::Validation(format!(
+                    "归档包含未授权路径: {raw_name}"
+                )));
+            };
 
-                let written = copy_limited(&mut entry, &dest_path, max_size)?;
-                total_bytes = total_bytes.saturating_add(written);
-                if total_bytes > MAX_ZIP_TOTAL_BYTES {
-                    return Err(AppError::Validation("归档解压体积超过 512 MB 上限".into()));
-                }
+            let written = copy_limited(&mut entry, &dest_path, max_size)?;
+            total_bytes = total_bytes.saturating_add(written);
+            if total_bytes > MAX_ZIP_TOTAL_BYTES {
+                return Err(AppError::Validation("归档解压体积超过 512 MB 上限".into()));
+            }
+        }
+
+        if !has_db {
+            return Err(AppError::Validation("归档中缺少 atlas.db".into()));
+        }
+        crate::db::backup::verify_atlas_db_file(&staged_db)
+            .map_err(|err| AppError::Validation(format!("归档数据库校验未通过: {err}")))?;
+
+        let data_dir = self.db.data_dir().to_path_buf();
+        let mut preserved_assets_note: Option<String> = None;
+        let mut warnings = self.db.replace_with(|backups, live_db| {
+            // 先在同盘暂存新图片，若拷贝失败直接退出而不触碰主库与现有图片
+            let staged_dir = stage_assets_dir(&data_dir, &staged_assets)
+                .map_err(|err| crate::db::DbError::Io(std::io::Error::other(err.to_string())))?;
+
+            // 恢复前的保护快照单独保存，保留迁移前快照配额；也作为双阶段切换失败的回滚源
+            let rollback_db = if live_db.is_file() {
+                Some(backups.manual(live_db)?)
+            } else {
+                None
+            };
+
+            if let Err(err) = backups.restore(&staged_db, live_db) {
+                let _ = fs::remove_dir_all(&staged_dir);
+                return Err(err);
             }
 
-            if !has_db {
-                return Err(AppError::Validation("归档中缺少 atlas.db".into()));
-            }
-            verify_atlas_db(&staged_db)?;
-
-            let data_dir = self.db.data_dir().to_path_buf();
-            let warnings = self.db.replace_with(|backups, live_db| {
-                // 恢复前的保护快照单独保存，保留迁移前快照配额。
-                if live_db.is_file() {
-                    backups.manual(live_db)?;
+            // 换图失败时回滚数据库，保证库与图片始终处于同一状态
+            match swap_staged_assets(&data_dir, &staged_dir) {
+                Ok(Some(backup_path)) => {
+                    let name = backup_path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("assets-before-import");
+                    preserved_assets_note =
+                        Some(format!("原图片目录已保留至 backups/{name}（未自动删除）"));
+                    Ok(())
                 }
-                backups.restore(&staged_db, live_db)?;
-                replace_assets_dir(&data_dir, &staged_assets).map_err(|err| {
-                    crate::db::DbError::Io(std::io::Error::other(err.to_string()))
-                })?;
-                Ok(())
-            })?;
+                Ok(None) => Ok(()),
+                Err(err) => {
+                    if let Some(prev) = rollback_db.as_deref() {
+                        let _ = backups.restore(prev, live_db);
+                    }
+                    Err(crate::db::DbError::Io(std::io::Error::other(
+                        err.to_string(),
+                    )))
+                }
+            }
+        })?;
+        if let Some(note) = preserved_assets_note {
+            warnings.push(note);
+        }
 
-            Ok(ImportZipResult {
-                restored_assets: asset_count,
-                warnings,
-            })
-        })();
-
-        let _ = fs::remove_dir_all(&temp_dir);
-        result
+        Ok(ImportZipResult {
+            restored_assets: asset_count,
+            warnings,
+        })
     }
 
     /// 导出可读的全量 JSON 归档（覆盖全部核心业务表）。
@@ -400,39 +426,31 @@ fn copy_limited(reader: &mut impl Read, dest: &Path, max_bytes: u64) -> AppResul
     Ok(written)
 }
 
-fn verify_atlas_db(db_path: &Path) -> AppResult<()> {
-    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let conn = Connection::open_with_flags(db_path, flags)
-        .map_err(|err| AppError::Validation(format!("归档内数据库无法打开: {err}")))?;
-    let verdict: String = conn
-        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
-        .map_err(|err| AppError::Validation(format!("数据库完整性检查失败: {err}")))?;
-    if verdict != "ok" {
-        return Err(AppError::Validation(format!("归档数据库已损坏: {verdict}")));
+struct TempDirGuard(PathBuf);
+
+impl TempDirGuard {
+    fn new(prefix: &str) -> AppResult<Self> {
+        let dir = std::env::temp_dir().join(format!("{prefix}-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir)
+            .map_err(|err| AppError::Internal(format!("创建临时目录失败: {err}")))?;
+        Ok(Self(dir))
     }
-    let has_projects: i64 = conn
-        .query_row(
-            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'projects'",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(|err| AppError::Validation(format!("归档数据库结构校验失败: {err}")))?;
-    if has_projects != 1 {
-        return Err(AppError::Validation(
-            "归档数据库不是有效的 Atlas 数据文件".into(),
-        ));
+
+    fn path(&self) -> &Path {
+        &self.0
     }
-    Ok(())
 }
 
-/// 在同级目录先拷贝到 `assets.staging`，再原子交换 `assets` 目录（失败时自动回滚）。
-fn replace_assets_dir(data_dir: &Path, staged_assets: &Path) -> AppResult<()> {
-    let live_assets = data_dir.join(ASSET_DIR_NAME);
-    let staging = data_dir.join("assets.staging");
-    let backup_old = data_dir.join("assets.old");
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
 
+/// 在同级目录先拷贝到 `assets.staging`，不触碰现存数据库与图片目录。
+fn stage_assets_dir(data_dir: &Path, staged_assets: &Path) -> AppResult<PathBuf> {
+    let staging = data_dir.join("assets.staging");
     let _ = fs::remove_dir_all(&staging);
-    let _ = fs::remove_dir_all(&backup_old);
     fs::create_dir_all(&staging)
         .map_err(|err| AppError::Internal(format!("创建图片暂存目录失败: {err}")))?;
 
@@ -445,29 +463,42 @@ fn replace_assets_dir(data_dir: &Path, staged_assets: &Path) -> AppResult<()> {
             let path = entry.path();
             if path.is_file()
                 && let Some(name) = path.file_name()
+                && let Err(err) = fs::copy(&path, staging.join(name))
             {
-                fs::copy(&path, staging.join(name))
-                    .map_err(|err| AppError::Internal(format!("暂存图片失败: {err}")))?;
+                let _ = fs::remove_dir_all(&staging);
+                return Err(AppError::Internal(format!("暂存图片失败: {err}")));
             }
         }
     }
+    Ok(staging)
+}
+
+/// 原子交换 `assets.staging` -> `assets`，并将旧图片目录移入 `backups/` 留存（绝不直接删除）。
+fn swap_staged_assets(data_dir: &Path, staging: &Path) -> AppResult<Option<PathBuf>> {
+    let live_assets = data_dir.join(ASSET_DIR_NAME);
+    let backups_dir = data_dir.join("backups");
+    let backup_dest = backups_dir.join(format!(
+        "assets-before-import-{}",
+        chrono::Utc::now().format("%Y%m%d-%H%M%S%.6f")
+    ));
 
     let had_live = live_assets.exists();
     if had_live {
-        fs::rename(&live_assets, &backup_old)
-            .map_err(|err| AppError::Internal(format!("备份旧图片目录失败: {err}")))?;
-    }
-    if let Err(err) = fs::rename(&staging, &live_assets) {
-        if had_live {
-            let _ = fs::rename(&backup_old, &live_assets);
+        fs::create_dir_all(&backups_dir)
+            .map_err(|err| AppError::Internal(format!("创建图片备份目录失败: {err}")))?;
+        if let Err(err) = fs::rename(&live_assets, &backup_dest) {
+            let _ = fs::remove_dir_all(staging);
+            return Err(AppError::Internal(format!("备份旧图片目录失败: {err}")));
         }
-        let _ = fs::remove_dir_all(&staging);
+    }
+    if let Err(err) = fs::rename(staging, &live_assets) {
+        if had_live {
+            let _ = fs::rename(&backup_dest, &live_assets);
+        }
+        let _ = fs::remove_dir_all(staging);
         return Err(AppError::Internal(format!("替换图片目录失败: {err}")));
     }
-    if had_live {
-        let _ = fs::remove_dir_all(&backup_old);
-    }
-    Ok(())
+    Ok(had_live.then_some(backup_dest))
 }
 
 fn write_file_to_zip(
@@ -507,29 +538,11 @@ fn query_table_json(conn: &Connection, table: &str) -> AppResult<Vec<serde_json:
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
-fn sanitize_file_stem(name: &str) -> String {
-    let cleaned: String = name
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || matches!(c, '-' | '_' | ' ') {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    let trimmed = cleaned.trim().trim_matches('.');
-    if trimmed.is_empty() {
-        "atlas-project".to_owned()
-    } else {
-        trimmed.to_owned()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::{fs, io::Write, path::PathBuf, sync::Arc};
 
+    use rusqlite::Connection;
     use zip::{ZipWriter, write::SimpleFileOptions};
 
     use super::{ExportService, validate_zip_entry_path};
@@ -736,6 +749,81 @@ mod tests {
             exporter.import_full_zip(&evil_zip),
             Err(AppError::Validation(_))
         ));
+
+        // 构造一个“恰好有 projects 表但不是 Atlas 结构”的外来库，必须拒绝导入
+        let fake_db = root.join("fake.db");
+        {
+            let conn = Connection::open(&fake_db).expect("open fake");
+            conn.execute("CREATE TABLE projects (id TEXT PRIMARY KEY, foo TEXT)", [])
+                .expect("create fake projects");
+            conn.pragma_update(None, "user_version", 1_i64)
+                .expect("set version");
+        }
+        let fake_zip = root.join("fake.zip");
+        {
+            let mut z = ZipWriter::new(fs::File::create(&fake_zip).expect("create fake zip"));
+            let bytes = fs::read(&fake_db).expect("read fake db");
+            z.start_file("atlas.db", SimpleFileOptions::default())
+                .expect("start fake db");
+            z.write_all(&bytes).expect("write fake db");
+            z.finish().expect("finish fake zip");
+        }
+        assert!(matches!(
+            exporter.import_full_zip(&fake_zip),
+            Err(AppError::Validation(_))
+        ));
+
+        // 构造高版本不兼容库，必须拒绝导入
+        let future_db = root.join("future.db");
+        {
+            let conn = Connection::open(&future_db).expect("open future");
+            conn.execute("CREATE TABLE projects (id TEXT PRIMARY KEY)", [])
+                .expect("create table");
+            conn.pragma_update(None, "user_version", 999_i64)
+                .expect("set future version");
+        }
+        let future_zip = root.join("future.zip");
+        {
+            let mut z = ZipWriter::new(fs::File::create(&future_zip).expect("create future zip"));
+            let bytes = fs::read(&future_db).expect("read future db");
+            z.start_file("atlas.db", SimpleFileOptions::default())
+                .expect("start future db");
+            z.write_all(&bytes).expect("write future db");
+            z.finish().expect("finish future zip");
+        }
+        assert!(matches!(
+            exporter.import_full_zip(&future_zip),
+            Err(AppError::Validation(_))
+        ));
+
+        // 导入较旧归档前新增的本地图片必须被保留到 backups/assets-before-import-*，不得直接删除
+        let local_only_img = assets
+            .save_image(
+                &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 4, 2, 4, 2],
+                None,
+            )
+            .expect("save local only img");
+        let local_only_name = local_only_img
+            .strip_prefix("assets/")
+            .expect("strip assets prefix");
+        let second_import = exporter.import_full_zip(&zip_path).expect("second import");
+        assert!(
+            second_import
+                .warnings
+                .iter()
+                .any(|w| w.contains("assets-before-import-"))
+        );
+        let preserved = fs::read_dir(root.join("data").join("backups"))
+            .expect("read backups")
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .find(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("assets-before-import-"))
+            })
+            .expect("preserved assets backup dir");
+        assert!(preserved.join(local_only_name).is_file());
 
         drop(exporter);
         drop(assets);
