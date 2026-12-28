@@ -6,7 +6,16 @@ pub mod services;
 
 use std::{path::Path, sync::Arc};
 
-use tauri::Manager;
+use tauri::{
+    AppHandle, Emitter, Manager,
+    menu::{Menu, MenuItem, PredefinedMenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+};
+
+/// 托盘右键「退出 Atlas」通知前端 `useCloseGuard` 的事件名，确保退出前同样完成未落盘数据 flush。
+const TRAY_QUIT_EVENT: &str = "atlas://request-quit";
+const TRAY_MENU_SHOW_ID: &str = "tray_show";
+const TRAY_MENU_QUIT_ID: &str = "tray_quit";
 
 use crate::{
     exporter::archive::ExportService,
@@ -219,9 +228,61 @@ pub fn run() -> tauri::Result<()> {
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             app.manage(AppState::init(&data_dir)?);
+            setup_tray(app)?;
             Ok(())
         })
         .run(tauri::generate_context!())
+}
+
+fn show_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+/// 注册右下角系统托盘：左键唤起主窗口，右键提供「显示主窗口」与受防丢守卫保护的「退出 Atlas」。
+fn setup_tray(app: &mut tauri::App) -> tauri::Result<()> {
+    let show_item = MenuItem::with_id(app, TRAY_MENU_SHOW_ID, "显示主窗口", true, None::<&str>)?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    let quit_item = MenuItem::with_id(app, TRAY_MENU_QUIT_ID, "退出 Atlas", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&show_item, &separator, &quit_item])?;
+
+    let mut tray_builder = TrayIconBuilder::with_id("atlas-tray")
+        .menu(&menu)
+        .tooltip("Atlas")
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            TRAY_MENU_SHOW_ID => show_main_window(app),
+            TRAY_MENU_QUIT_ID => {
+                if app.get_webview_window("main").is_some() {
+                    let _ = app.emit(TRAY_QUIT_EVENT, ());
+                } else {
+                    app.exit(0);
+                }
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main_window(tray.app_handle());
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon().cloned() {
+        tray_builder = tray_builder.icon(icon);
+    }
+
+    // 显式托管进 AppState 生命周期：Tauri 文档说明 TrayIcon 引用归零时会被移除。
+    let tray = tray_builder.build(app)?;
+    app.manage(tray);
+    Ok(())
 }
 
 #[cfg(test)]

@@ -14,8 +14,8 @@ crate-type = ["rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-# 桌面容器与官方插件。protocol-asset 用于安全加载 $APPDATA/assets/ 下的本地图片
-tauri = { version = "2", features = ["protocol-asset"] }
+# 桌面容器与官方插件。protocol-asset 用于安全加载 $APPDATA/assets/ 下的本地图片，tray-icon 用于系统托盘常驻
+tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 

@@ -405,10 +405,7 @@ impl AiService {
         });
 
         let timeout = Duration::from_secs(u64::from(stored.timeout_secs.clamp(10, 180)));
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(timeout))
-            .build()
-            .into();
+        let agent = build_ai_agent(timeout);
 
         let mut req = agent
             .post(&endpoint)
@@ -449,6 +446,20 @@ impl AiService {
     pub(crate) fn _db(&self) -> &DbHandle {
         &self.db
     }
+}
+
+fn build_ai_agent(timeout: Duration) -> ureq::Agent {
+    // ureq 3.x 默认 TlsProvider 是 Rustls；本仓库关闭了 rustls 特性以避开 Windows MinGW 下 aws-lc-rs，
+    // 必须显式切换到 NativeTls，并通过 PlatformVerifier 使用系统根证书存储。
+    let tls = ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::NativeTls)
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+        .build();
+    ureq::Agent::config_builder()
+        .tls_config(tls)
+        .timeout_global(Some(timeout))
+        .build()
+        .into()
 }
 
 fn resolve_api_key(stored_key: &str) -> (String, bool) {
@@ -555,11 +566,26 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, path::PathBuf};
+    use std::{fs, path::PathBuf, time::Duration};
 
-    use super::{AiService, extract_json_block, mask_secret};
+    use super::{AiService, build_ai_agent, extract_json_block, mask_secret};
     use crate::db::DbHandle;
     use crate::domain::ai::SaveAiConfigInput;
+
+    #[test]
+    fn builds_agent_with_native_tls_and_platform_roots() {
+        let agent = build_ai_agent(Duration::from_secs(15));
+        let tls = agent.config().tls_config();
+        assert_eq!(tls.provider(), ureq::tls::TlsProvider::NativeTls);
+        assert!(matches!(
+            tls.root_certs(),
+            ureq::tls::RootCerts::PlatformVerifier
+        ));
+        assert_eq!(
+            agent.config().timeouts().global,
+            Some(Duration::from_secs(15))
+        );
+    }
 
     #[test]
     fn extracts_json_from_fenced_and_noisy_output() {

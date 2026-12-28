@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { message } from "@tauri-apps/plugin-dialog";
 import { toIpcError } from "@/lib/ipc";
@@ -6,6 +7,8 @@ import { flushAllDirty, useDirtyStore, type DirtyEntry } from "@/stores/dirty";
 
 const DIALOG_TITLE = "有修改未能保存";
 const MAX_FLUSH_ROUNDS = 5;
+/** 与 Rust 侧 `src-tauri/src/lib.rs` 中 `TRAY_QUIT_EVENT` 保持一致。 */
+const TRAY_QUIT_EVENT = "atlas://request-quit";
 
 function showError(text: string): Promise<unknown> {
   return message(text, { title: DIALOG_TITLE, kind: "error" });
@@ -17,30 +20,37 @@ function hasNewDirtyEntries(snapshot: Record<string, DirtyEntry>): boolean {
   );
 }
 
+async function revealWindow(): Promise<void> {
+  const win = getCurrentWindow();
+  await win.unminimize();
+  await win.show();
+  await win.setFocus();
+}
+
 /**
- * 关窗前先把全部未落盘的编辑写完（AGENTS.md 4.3 的第三层防丢）。
- *
- * 没有脏数据时完全不拦截，走系统默认的关闭流程；
- * 有脏数据时阻止默认关闭，保存成功并确认期间未产生新脏数据后再销毁窗口；
- * 保存失败则弹原生消息框，窗口留着不关。
- *
- * 不用 `window.alert`：它在 Tauri 的 WebView2 里实测不会弹窗，会把"没存上"这件事吞掉。
- * `destroy()` 需要 capabilities 里的 `core:window:allow-destroy`，消息框需要 `dialog:allow-message`。
+ * 窗口关闭/托盘退出前的统一防丢守卫（AGENTS.md 4.3 第三层防丢）：
+ * - 点击右上角 `×` 或 `Alt+F4`（`onCloseRequested`）：先 flush 全部脏数据，完成后隐藏到右下角托盘；
+ * - 托盘右键「退出 Atlas」（`atlas://request-quit`）：先 flush 全部脏数据，完成后销毁窗口并退出进程；
+ * - 任意路径保存失败时均保留窗口在前台并弹出原生消息框，绝不丢弃未落盘修改。
  */
 export function useCloseGuard(): void {
   useEffect(() => {
-    // 关闭被拦截后保存与错误弹窗可能持续几秒，期间再点一次关闭会再触发一次事件。
-    // 用它保证同一时刻只有一轮处理，防止并发写同一实体、重复弹窗或重复销毁窗口。
+    const appWindow = getCurrentWindow();
+    // 关闭/退出流程可能因保存或错误弹窗持续数秒，用同一把锁防止重入并发写同一实体。
     let flushing = false;
 
-    const unlistenPromise = getCurrentWindow().onCloseRequested(async (event) => {
-      const hasDirty = Object.keys(useDirtyStore.getState().pending).length > 0;
-      if (!hasDirty && !flushing) {
+    const flushAndFinish = async (mode: "hide" | "quit"): Promise<void> => {
+      if (flushing) {
         return;
       }
-      // 不拦截的话窗口会立刻关闭，正在进行的保存就被打断了
-      event.preventDefault();
-      if (flushing) {
+      const actionLabel = mode === "quit" ? "退出" : "隐藏到托盘";
+      const hasDirty = Object.keys(useDirtyStore.getState().pending).length > 0;
+      if (!hasDirty) {
+        if (mode === "quit") {
+          await appWindow.destroy();
+        } else {
+          await appWindow.hide();
+        }
         return;
       }
 
@@ -50,29 +60,54 @@ export function useCloseGuard(): void {
           const snapshot = { ...useDirtyStore.getState().pending };
           const failures = await flushAllDirty(Object.entries(snapshot));
           if (failures.length > 0) {
-            // 保存失败时窗口不关闭，把没存上的条目明确告诉用户，由用户决定重试还是放弃
+            // 托盘退出时窗口可能处于隐藏态，必须先拉回前台再弹错让用户可见
+            if (mode === "quit") {
+              await revealWindow();
+            }
             const details = failures
               .map(({ id, error }) => `- ${id}: ${toIpcError(error).message}`)
               .join("\n");
-            await showError(`有 ${failures.length} 处修改未能保存，窗口没有关闭。请处理下方问题，再次关闭窗口即可重试。\n${details}`);
+            await showError(`有 ${failures.length} 处修改未能保存，暂未${actionLabel}。请处理下方问题后重试。\n${details}`);
             return;
           }
-          // 仅当保存期间未产生新增或更新的脏条目时，才安全销毁窗口
+          // 仅当保存期间未产生新增或更新的脏条目时，才安全隐藏或销毁窗口
           if (!hasNewDirtyEntries(snapshot)) {
-            await getCurrentWindow().destroy();
+            if (mode === "quit") {
+              await appWindow.destroy();
+            } else {
+              await appWindow.hide();
+            }
             return;
           }
         }
-        await showError("编辑内容仍在持续变更，窗口暂未关闭，请稍后重试。");
+        if (mode === "quit") {
+          await revealWindow();
+        }
+        await showError(`编辑内容仍在持续变更，暂未${actionLabel}，请稍后重试。`);
       } catch (error: unknown) {
-        await showError(`关闭保存流程异常，窗口没有关闭。\n${toIpcError(error).message}`);
+        if (mode === "quit") {
+          await revealWindow();
+        }
+        await showError(`保存流程异常，暂未${actionLabel}。\n${toIpcError(error).message}`);
       } finally {
         flushing = false;
       }
+    };
+
+    const unlistenClosePromise = appWindow.onCloseRequested(async (event) => {
+      event.preventDefault();
+      await flushAndFinish("hide");
+    });
+
+    const unlistenQuitPromise = listen(TRAY_QUIT_EVENT, () => {
+      void flushAndFinish("quit");
     });
 
     return () => {
-      void unlistenPromise.then((unlisten) => {
+      void unlistenClosePromise.then((unlisten) => {
+        unlisten();
+      });
+      void unlistenQuitPromise.then((unlisten) => {
         unlisten();
       });
     };
