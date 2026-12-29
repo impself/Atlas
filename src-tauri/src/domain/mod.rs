@@ -1,6 +1,7 @@
 //! 领域层：与框架和存储无关的核心模型、错误与事件。
 
 pub mod ai;
+pub mod career;
 pub mod decision;
 pub mod error;
 pub mod event;

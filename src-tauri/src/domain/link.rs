@@ -42,12 +42,24 @@ pub struct BacklinkItem {
     pub folder_path: Option<String>,
 }
 
+/// 反向引用中的一条面试轮次来源（面经 ⇄ 投递抽屉）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct NoteInterviewRoundBacklink {
+    pub round_id: String,
+    pub round_name: String,
+    pub application_id: String,
+    pub company: String,
+    pub role_title: String,
+}
+
 /// 某篇笔记的完整双向引用视图。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 pub struct NoteBacklinks {
     pub projects: Vec<BacklinkItem>,
     pub decisions: Vec<BacklinkItem>,
     pub interview_questions: Vec<BacklinkItem>,
+    /// 指向本笔记作为面经的求职面试轮次。
+    pub interview_rounds: Vec<NoteInterviewRoundBacklink>,
     /// 通过「从踩坑整理为笔记」创建的原始踩坑记录。
     pub source_pitfalls: Vec<BacklinkItem>,
     /// 引用了本笔记的其他笔记。

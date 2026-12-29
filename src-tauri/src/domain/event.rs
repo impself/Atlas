@@ -40,6 +40,9 @@ pub enum DomainEvent {
     ArticleSaved { id: String },
     ArticleUpdated { id: String },
     ArticleDeleted { id: String },
+    JobApplicationCreated { id: String },
+    JobApplicationUpdated { id: String },
+    JobApplicationDeleted { id: String },
 }
 
 type Subscriber = Arc<dyn Fn(&DomainEvent) + Send + Sync>;
@@ -125,6 +128,9 @@ mod tests {
                 | DomainEvent::ArticleSaved { id }
                 | DomainEvent::ArticleUpdated { id }
                 | DomainEvent::ArticleDeleted { id }
+                | DomainEvent::JobApplicationCreated { id }
+                | DomainEvent::JobApplicationUpdated { id }
+                | DomainEvent::JobApplicationDeleted { id }
                 | DomainEvent::SkillMerged { to_id: id, .. }) = event;
                 sink.lock().unwrap().push(id.clone());
             }

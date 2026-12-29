@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
+  ArrowUpRight,
+  BriefcaseBusiness,
   Check,
   ChevronDown,
   ChevronRight,
@@ -19,6 +22,11 @@ import { Label } from "@/components/ui/label";
 import { useAutoSave } from "@/hooks/use-auto-save";
 import { toIpcError } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
+import { useProjectApplications } from "@/features/career/api";
+import {
+  JOB_STATUS_BADGE_CLASSES,
+  JOB_STATUS_LABELS,
+} from "@/features/career/career-labels";
 import { ResumeJdDialog } from "./resume-jd-dialog";
 import {
   useDeleteResumeVariant,
@@ -60,7 +68,9 @@ export function ProjectResumeSection({
   onSyncResumeMirror,
   onBeforeGenerate,
 }: ProjectResumeSectionProps) {
+  const navigate = useNavigate();
   const listQuery = useProjectResumeVariants(projectId);
+  const applicationsQuery = useProjectApplications(projectId);
   const saveVariant = useSaveResumeVariant(projectId);
   const updateVariant = useUpdateResumeVariant(projectId);
   const setActive = useSetActiveResumeVariant(projectId);
@@ -416,6 +426,48 @@ export function ProjectResumeSection({
             />
           </div>
         )
+      )}
+
+      {(applicationsQuery.data?.length ?? 0) > 0 && (
+        <div className="flex flex-col gap-1.5 rounded-lg border bg-muted/15 p-3 text-xs">
+          <p className="flex items-center gap-1.5 font-medium text-foreground">
+            <BriefcaseBusiness className="size-3.5 text-muted-foreground" />
+            关联求职投递
+            <span className="tabular-nums text-muted-foreground">
+              {applicationsQuery.data?.length ?? 0}
+            </span>
+          </p>
+          <ul className="divide-y rounded-md border bg-background">
+            {(applicationsQuery.data ?? []).map((app) => (
+              <li key={app.application_id}>
+                <button
+                  type="button"
+                  onClick={() => navigate(`/career?app=${app.application_id}`)}
+                  className="flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left hover:bg-muted/50"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="truncate font-medium text-foreground">{app.company}</span>
+                    <span className="truncate text-muted-foreground">{app.role_title}</span>
+                    {app.variant_label && (
+                      <Badge variant="secondary" className="shrink-0 text-[10px] font-normal">
+                        {app.variant_label}
+                      </Badge>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <Badge
+                      variant="outline"
+                      className={cn("text-[10px] font-normal", JOB_STATUS_BADGE_CLASSES[app.status])}
+                    >
+                      {JOB_STATUS_LABELS[app.status]}
+                    </Badge>
+                    <ArrowUpRight className="size-3 text-muted-foreground" />
+                  </div>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
 
       <ResumeJdDialog

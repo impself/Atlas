@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, ChevronRight, Copy, Loader2, Sparkles, Star } from "lucide-react";
 import type {
   GenerateResumeVariantsResult,
@@ -29,6 +29,8 @@ interface ResumeJdDialogProps {
   projectId: string;
   projectName: string;
   hasLocalRepo: boolean;
+  initialTargetRole?: string;
+  initialJdText?: string;
   onBeforeRun?: () => Promise<void>;
   onSaved: (variant: ProjectResumeVariant) => void;
 }
@@ -46,14 +48,16 @@ export function ResumeJdDialog({
   projectId,
   projectName,
   hasLocalRepo,
+  initialTargetRole,
+  initialJdText,
   onBeforeRun,
   onSaved,
 }: ResumeJdDialogProps) {
   const generate = useAiGenerateResumeVariants();
   const saveVariant = useSaveResumeVariant(projectId);
 
-  const [targetRole, setTargetRole] = useState("");
-  const [jdText, setJdText] = useState("");
+  const [targetRole, setTargetRole] = useState(initialTargetRole ?? "");
+  const [jdText, setJdText] = useState(initialJdText ?? "");
   const [style, setStyle] = useState<ResumeStyle>("standard");
   const [includeLocalDocs, setIncludeLocalDocs] = useState(hasLocalRepo);
   const [result, setResult] = useState<GenerateResumeVariantsResult | null>(null);
@@ -64,6 +68,27 @@ export function ResumeJdDialog({
   const [showDiagnostics, setShowDiagnostics] = useState(false);
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const wasOpenRef = useRef(false);
+  useEffect(() => {
+    if (open && !wasOpenRef.current) {
+      if (initialTargetRole !== undefined) {
+        setTargetRole(initialTargetRole);
+      }
+      if (initialJdText !== undefined) {
+        setJdText(initialJdText);
+      }
+      setIncludeLocalDocs(hasLocalRepo);
+      setResult(null);
+      setSelectedIdx(0);
+      setCustomLabels({});
+      setSavedIndices({});
+      setShowStarBreakdown(false);
+      setShowDiagnostics(false);
+      setError(null);
+    }
+    wasOpenRef.current = open;
+  }, [open, initialTargetRole, initialJdText, hasLocalRepo]);
 
   const variants = result?.variants ?? [];
   const activeDraft: ResumeVariantDraft | null = variants[selectedIdx] ?? null;

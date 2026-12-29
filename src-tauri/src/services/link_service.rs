@@ -14,7 +14,9 @@ use crate::domain::{
     error::{AppError, AppResult},
     event::{DomainEvent, EventBus},
     kb::KbNote,
-    link::{BacklinkItem, LinkedNoteRef, NoteBacklinks, NoteLinkSourceType},
+    link::{
+        BacklinkItem, LinkedNoteRef, NoteBacklinks, NoteInterviewRoundBacklink, NoteLinkSourceType,
+    },
     now_utc_rfc3339,
 };
 use crate::services::{
@@ -214,12 +216,32 @@ impl LinkService {
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
 
+            let mut ir_stmt = conn.prepare(
+                "SELECT r.id, r.round_name, a.id, a.company, a.role_title
+                 FROM job_interview_rounds r
+                 JOIN job_applications a ON a.id = r.application_id
+                 WHERE r.note_id = ?1
+                 ORDER BY a.updated_at DESC, r.sort_order ASC, r.created_at ASC",
+            )?;
+            let interview_rounds = ir_stmt
+                .query_map(params![note_id], |r| {
+                    Ok(NoteInterviewRoundBacklink {
+                        round_id: r.get(0)?,
+                        round_name: r.get(1)?,
+                        application_id: r.get(2)?,
+                        company: r.get(3)?,
+                        role_title: r.get(4)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+
             let references_notes = fetch_referenced_notes(conn, NoteLinkSourceType::Note, note_id)?;
 
             Ok(NoteBacklinks {
                 projects,
                 decisions,
                 interview_questions,
+                interview_rounds,
                 source_pitfalls,
                 referenced_by_notes,
                 references_notes,

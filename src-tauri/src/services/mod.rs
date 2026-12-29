@@ -8,6 +8,7 @@ pub mod ai_service;
 pub mod article_importer;
 pub mod asset_service;
 pub mod backup_service;
+pub mod career_service;
 pub mod decision_service;
 pub mod harvest_service;
 pub mod insightlens_import_service;

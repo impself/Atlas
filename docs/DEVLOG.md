@@ -521,3 +521,32 @@
 - 每版另测 36 次访问，其中卡片、列表、侧栏聚焦及指针移动共 28 次，提前 150 ms 触发后，点击等待从 101.5 ms 降至 42.1 ms。新版 8 次直接点击均正常进入编辑器，点击前未请求项目详情模块。实际触屏手势未验证。
 - 新版 40 次首页检查均未请求项目详情模块，进入后每次只请求一次。首页 JavaScript 从 874,554 字节变为 874,728 字节。性能样本取自本次路由变更的对照构建，未包含随后并行加入的简历界面。
 - `pnpm typecheck`、`pnpm lint`、`pnpm build --outDir .editor-check.local/after` 均返回 0。未重新打包安装程序。
+
+
+## 2026-12-29 — I0 & I1：求职模块极简重构规划与冗余工作台清理
+
+- **需求收敛与架构重塑（I0）**：
+  - 下线未提交的重型求职工作台（在线 A4 简历工坊与 6 套模板、PDF/PNG/DOCX 简历导出、JD 匹配与招呼语生成、AI 面试手册与逐题模拟面试、求职资料库与独立回收站）。
+  - 收敛为**「1 个入口（`/career` 求职投递，含列表/状态看板双视图）+ 3 层一站式打通」**：① 单条投递合一记录投递信息与状态进展，支持勾选关联所投 Atlas 项目与简历描述版本（可直接带入投递 JD 复用项目既有 `ResumeJdDialog` 改写话术，一键跳往项目面试备战页）；② 投递详情内嵌多轮面试时间线；③ 每轮面试一键在知识库 `面经` 文件夹新建或关联标准 Markdown 面经笔记并自动绑定关联项目引用，实现「投递 ⇄ 项目 ⇄ 知识库面经」三处双向互通。
+  - 保留 `.agents/skills/resume-improvement` 本地改简历 Skill（及配套 [NOTICE](../NOTICE) 第三方开源声明）。
+- **基线清理落地（I1）**：
+  - 卸载仅旧简历导出使用的 `docx` 与 `modern-screenshot`，删除旧未提交迁移 `020`–`024`、旧 `career` 前后端代码与其余 3 个冗余求职 Skills，数据库基线保持干净的 `LATEST_VERSION = 19`。
+  - [layout.tsx](../src/app/layout.tsx) 保留三大可折叠领域分组，「求职与投递」收敛为唯一入口「求职投递」（`/career`），挂载轻量占位壳 [career-page.tsx](../src/features/career/career-page.tsx)；[archive.rs](../src-tauri/src/exporter/archive.rs) 保留 `serde_json::Map` 循环重构以规避宏递归上限。
+  - 同步修订 [PRD.md](./PRD.md)、[PLAN.md](./PLAN.md) 与 [LEARNING.md](./LEARNING.md)，后续从 `I2`（`020_job_applications.sql`）起按原子步骤推进。
+
+## 2026-12-29 — I2–I6：求职投递 ⇄ 项目管理 ⇄ 知识库面经一站式打通
+
+- **I2（数据库增量迁移 `020`）**：新增不可变迁移 [020_job_applications.sql](../src-tauri/src/db/migrations/020_job_applications.sql)（`job_applications`、`job_application_projects`、`job_interview_rounds`，带 `WHERE note_id IS NOT NULL` 部分索引），同步登记 [migrations.rs](../src-tauri/src/db/migrations.rs)（`LATEST_VERSION = 20`）、[backup.rs](../src-tauri/src/db/backup.rs) 与 [archive.rs](../src-tauri/src/exporter/archive.rs)；新增 `migration_020_adds_career_tables_and_preserves_kb_notes` 单测验证无损升级、删简历版本仅置空 `variant_id`、删项目级联清理关联行、删笔记仅置空 `note_id` 与删投递保留知识库面经。
+- **I3（领域模型、服务层与既有联动）**：新增 [domain/career.rs](../src-tauri/src/domain/career.rs) 与 [career_service.rs](../src-tauri/src/services/career_service.rs)，实现投递 CRUD、项目与简历描述版本绑定（`COALESCE` 三层回退）、多轮面试 CRUD、`create_round_interview_note` 单事务四步联动（查找/创建根目录 `面经` → 新建模板笔记并索引 → 回写 `note_id` → 为投递关联项目批量 `INSERT OR IGNORE` `references_note`）、绑定已有笔记/解绑与按项目反查投递；同步扩展 [event.rs](../src-tauri/src/domain/event.rs)、[search_indexer.rs](../src-tauri/src/services/search_indexer.rs)、[search_service.rs](../src-tauri/src/services/search_service.rs)（`job_application` 增量同步与全量重建）、[domain/link.rs](../src-tauri/src/domain/link.rs) 与 [link_service.rs](../src-tauri/src/services/link_service.rs)（`interview_rounds` 反向引用）、[asset_service.rs](../src-tauri/src/services/asset_service.rs)（保护 `jd_md` / `notes_md` 图片引用）。
+- **I4（极薄 Commands 与类型绑定）**：新增 [commands/career.rs](../src-tauri/src/commands/career.rs) 暴露 13 个异步命令并接入 [lib.rs](../src-tauri/src/lib.rs)（`AppState::career` + `collect_commands![]`），运行 `export_bindings` 自动刷新 [src/bindings.ts](../src/bindings.ts)；补齐 [labels.ts](../src/lib/labels.ts)、[query-keys.ts](../src/lib/query-keys.ts) 与 [command-palette.tsx](../src/components/command-palette/command-palette.tsx) 的全局搜索直达 `/career?app=<id>`。
+- **I5（`/career` 主视图与双视图）**：新增 [career-labels.ts](../src/features/career/career-labels.ts)、[api.ts](../src/features/career/api.ts)、[create-application-dialog.tsx](../src/features/career/create-application-dialog.tsx) 并替换 [career-page.tsx](../src/features/career/career-page.tsx)，落地顶部统计筛选胶囊、关键词防抖搜索、`Select` 状态/渠道筛选、「列表 / 状态看板」双视图切换（本地持久化）、行内与卡片快捷流转、以及带 `data-quick-create`（响应 `Ctrl/Cmd + N`）的一步新建投递弹窗（含勾选关联项目）。
+- **I6（投递详情作战抽屉与三处双向打通）**：
+  - [resume-jd-dialog.tsx](../src/features/projects/resume-jd-dialog.tsx) 新增可选 `initialTargetRole` 与 `initialJdText`，支持弹窗打开边沿自动预填投递岗位与 JD；
+  - 新增 [application-drawer.tsx](../src/features/career/application-drawer.tsx)、[application-projects-panel.tsx](../src/features/career/application-projects-panel.tsx) 与 [application-rounds-panel.tsx](../src/features/career/application-rounds-panel.tsx)，接入 `useAutoSave` 三层防丢保存（含 `MarkdownEditor` 相对路径贴图）、关联项目版本切换/展开预览/复制/按本岗 JD 改写并自动绑定新变体/跳项目面试备战页、快捷多轮面试时间线与一键新建/关联/解绑知识库面经；
+  - [project-resume-section.tsx](../src/features/projects/project-resume-section.tsx) 底部补齐项目反查关联投递列表；[note-backlinks-panel.tsx](../src/features/links/note-backlinks-panel.tsx) 补齐「关联面试轮次」反向引用分组（使用 `round_id` 作为唯一行 key）。
+- **验证与说明**：零新增第三方依赖，未触碰既有无关未提交改动。`pnpm lint`（0 错 0 警）、`pnpm build`（`tsc --noEmit && vite build`，4673 modules）、`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 全部退出码 `0`；全量 `cargo test --lib` 为 **113 passed; 1 failed; 1 ignored**，唯一失败项为基线既有的无关未提交改动断言 `services::ai_service::tests::extracts_message_content_and_passes_through_upstream_errors`（`src/services/ai_service.rs:661`）。真实桌面 GUI 端到端手测留待实机确认。
+
+## 2026-12-29 — F7.3：从引文返回当前报告
+
+- [资料研究页](../src/features/research/research-page.tsx#L28)使用地址中的 `report` 读取当前报告。切换报告时更新当前历史记录，从文章返回或刷新时按同一编号读取。
+- 独立 Windows 桌面实例加载本次前端生产构建，使用已有的 `glm-5.3-flash` 报告。全馆研究 11 处和多篇比较 7 处引文均定位到对应原文，点击「返回报告」后均保留原报告及全部引文。两份报告分别刷新页面后仍可读取。`pnpm typecheck`、`pnpm lint`、`pnpm build` 均通过。

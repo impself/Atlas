@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { Command } from "cmdk";
 import {
   BookOpen,
+  BriefcaseBusiness,
   Bug,
   FolderKanban,
   GitBranch,
@@ -49,6 +50,8 @@ function EntityIcon({ type }: { type: EntityType }) {
       return <Library className="size-3.5 shrink-0 text-muted-foreground" />;
     case "topic":
       return <BookOpen className="size-3.5 shrink-0 text-muted-foreground" />;
+    case "job_application":
+      return <BriefcaseBusiness className="size-3.5 shrink-0 text-muted-foreground" />;
   }
 }
 
@@ -172,6 +175,9 @@ export function CommandPalette() {
         break;
       case "topic":
         navigate(`/topics/${hit.entity_id}`);
+        break;
+      case "job_application":
+        navigate(`/career?app=${hit.entity_id}`);
         break;
     }
   };

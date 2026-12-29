@@ -65,6 +65,12 @@ export const queryKeys = {
   assets: {
     orphans: ["assets", "orphans"] as const,
   },
+  career: {
+    all: ["career"] as const,
+    list: (filter: unknown) => ["career", "list", filter] as const,
+    detail: (id: string) => ["career", "detail", id] as const,
+    projectBacklinks: (projectId: string) => ["career", "project-backlinks", projectId] as const,
+  },
   reading: {
     all: ["reading"] as const,
     stats: () => ["reading", "stats"] as const,

@@ -7,7 +7,7 @@
 use rusqlite_migration::{M, Migrations};
 
 /// 当前最新迁移版本号，供 `Db::open` 与备份/归档校验共用单一真源。
-pub const LATEST_VERSION: usize = 19;
+pub const LATEST_VERSION: usize = 20;
 
 /// 全部迁移，按版本号升序排列。
 pub fn all() -> Migrations<'static> {
@@ -38,6 +38,7 @@ pub fn all() -> Migrations<'static> {
             "migrations/018_reading_project_links_and_migration_map.sql"
         )),
         M::up(include_str!("migrations/019_project_resume_variants.sql")),
+        M::up(include_str!("migrations/020_job_applications.sql")),
     ])
 }
 
@@ -915,6 +916,71 @@ mod tests {
             })
             .expect("count variants");
         assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn migration_020_adds_career_tables_and_preserves_kb_notes() {
+        let mut conn = Connection::open_in_memory().expect("open");
+        conn.pragma_update(None, "foreign_keys", "ON")
+            .expect("enable foreign keys");
+        all().to_version(&mut conn, 19).expect("apply v19");
+        conn.execute_batch(
+            "INSERT INTO projects (id, name) VALUES ('p1', 'Atlas');
+             INSERT INTO project_resume_variants (id, project_id, label, content_md, is_active)
+               VALUES ('v1', 'p1', 'Agent 版', '内容', 1);
+             INSERT INTO kb_notes (id, title, content_md) VALUES ('n1', '一面面经', '复盘');",
+        )
+        .expect("seed v19");
+
+        all().to_latest(&mut conn).expect("upgrade to v20");
+        assert_eq!(count(&conn, "projects"), 1);
+        assert_eq!(count(&conn, "kb_notes"), 1);
+
+        conn.execute_batch(
+            "INSERT INTO job_applications (id, company, role_title, status)
+               VALUES ('a1', '字节', '后端研发', 'interview');
+             INSERT INTO job_application_projects (application_id, project_id, variant_id)
+               VALUES ('a1', 'p1', 'v1');
+             INSERT INTO job_interview_rounds (id, application_id, round_name, note_id)
+               VALUES ('r1', 'a1', '一面', 'n1');",
+        )
+        .expect("seed career");
+
+        // 删除简历版本仅把 variant_id 置 NULL，不删投递项目关联
+        exec(&conn, "DELETE FROM project_resume_variants WHERE id = 'v1'").expect("delete variant");
+        let variant_id: Option<String> = conn
+            .query_row(
+                "SELECT variant_id FROM job_application_projects WHERE application_id = 'a1' AND project_id = 'p1'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("binding survives");
+        assert_eq!(variant_id, None);
+
+        // 删除项目级联清理 job_application_projects
+        exec(&conn, "DELETE FROM projects WHERE id = 'p1'").expect("delete project");
+        assert_eq!(count(&conn, "job_application_projects"), 0);
+
+        // 删除知识库笔记仅把 job_interview_rounds.note_id 置 NULL，保留面试轮次
+        exec(&conn, "DELETE FROM kb_notes WHERE id = 'n1'").expect("delete note");
+        let round_note_id: Option<String> = conn
+            .query_row(
+                "SELECT note_id FROM job_interview_rounds WHERE id = 'r1'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("round survives");
+        assert_eq!(round_note_id, None);
+
+        // 重新绑定新笔记后删除投递：级联清理子表，但 kb_notes 里的面经完整保留
+        conn.execute_batch(
+            "INSERT INTO kb_notes (id, title, content_md) VALUES ('n2', '二面面经', '保留我');
+             UPDATE job_interview_rounds SET note_id = 'n2' WHERE id = 'r1';",
+        )
+        .expect("rebind n2");
+        exec(&conn, "DELETE FROM job_applications WHERE id = 'a1'").expect("delete app");
+        assert_eq!(count(&conn, "job_interview_rounds"), 0);
+        assert_eq!(count(&conn, "kb_notes"), 1);
     }
 
     #[test]

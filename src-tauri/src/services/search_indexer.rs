@@ -21,6 +21,7 @@ pub enum EntityType {
     Prompt,
     Article,
     Topic,
+    JobApplication,
 }
 
 impl EntityType {
@@ -37,6 +38,7 @@ impl EntityType {
             Self::Prompt => "prompt",
             Self::Article => "article",
             Self::Topic => "topic",
+            Self::JobApplication => "job_application",
         }
     }
 }

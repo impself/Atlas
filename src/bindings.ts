@@ -154,6 +154,19 @@ export const commands = {
 	getNoteBacklinks: (noteId: string, options?: InvokeOptions) => typedError<NoteBacklinks, AppError>(__TAURI_INVOKE("get_note_backlinks", { noteId }, options)),
 	extractNoteFromPitfall: (pitfallId: string, targetFolderId: string | null, customTitle: string | null, options?: InvokeOptions) => typedError<KbNote, AppError>(__TAURI_INVOKE("extract_note_from_pitfall", { pitfallId, targetFolderId, customTitle }, options)),
 	listDerivedNotesFromPitfall: (pitfallId: string, options?: InvokeOptions) => typedError<LinkedNoteRef[], AppError>(__TAURI_INVOKE("list_derived_notes_from_pitfall", { pitfallId }, options)),
+	listJobApplications: (filter: JobApplicationFilter, options?: InvokeOptions) => typedError<JobApplicationSummary[], AppError>(__TAURI_INVOKE("list_job_applications", { filter }, options)),
+	getJobApplication: (id: string, options?: InvokeOptions) => typedError<JobApplicationDetail, AppError>(__TAURI_INVOKE("get_job_application", { id }, options)),
+	createJobApplication: (input: CreateJobApplicationInput, options?: InvokeOptions) => typedError<JobApplicationDetail, AppError>(__TAURI_INVOKE("create_job_application", { input }, options)),
+	updateJobApplication: (id: string, input: UpdateJobApplicationInput, options?: InvokeOptions) => typedError<JobApplicationDetail, AppError>(__TAURI_INVOKE("update_job_application", { id, input }, options)),
+	setJobApplicationProjects: (applicationId: string, projects: ApplicationProjectBindingInput[], options?: InvokeOptions) => typedError<JobApplicationDetail, AppError>(__TAURI_INVOKE("set_job_application_projects", { applicationId, projects }, options)),
+	deleteJobApplication: (id: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("delete_job_application", { id }, options)),
+	createInterviewRound: (input: CreateInterviewRoundInput, options?: InvokeOptions) => typedError<JobInterviewRoundView, AppError>(__TAURI_INVOKE("create_interview_round", { input }, options)),
+	updateInterviewRound: (id: string, input: UpdateInterviewRoundInput, options?: InvokeOptions) => typedError<JobInterviewRoundView, AppError>(__TAURI_INVOKE("update_interview_round", { id, input }, options)),
+	deleteInterviewRound: (id: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("delete_interview_round", { id }, options)),
+	createRoundInterviewNote: (roundId: string, customTitle: string | null, options?: InvokeOptions) => typedError<KbNote, AppError>(__TAURI_INVOKE("create_round_interview_note", { roundId, customTitle }, options)),
+	bindRoundExistingNote: (roundId: string, noteId: string, options?: InvokeOptions) => typedError<JobInterviewRoundView, AppError>(__TAURI_INVOKE("bind_round_existing_note", { roundId, noteId }, options)),
+	unbindRoundNote: (roundId: string, options?: InvokeOptions) => typedError<JobInterviewRoundView, AppError>(__TAURI_INVOKE("unbind_round_note", { roundId }, options)),
+	listProjectApplications: (projectId: string, options?: InvokeOptions) => typedError<ProjectApplicationBacklink[], AppError>(__TAURI_INVOKE("list_project_applications", { projectId }, options)),
 	getAiConfig: (options?: InvokeOptions) => typedError<AiConfigView, AppError>(__TAURI_INVOKE("get_ai_config", undefined, options)),
 	saveAiConfig: (input: SaveAiConfigInput, options?: InvokeOptions) => typedError<AiConfigView, AppError>(__TAURI_INVOKE("save_ai_config", { input }, options)),
 	testAiConnection: (options?: InvokeOptions) => typedError<AiTestResult, AppError>(__TAURI_INVOKE("test_ai_connection", undefined, options)),
@@ -320,6 +333,30 @@ export type AppError =
 { code: "cancelled"; message: string } | 
 /**  未归入以上类别的内部错误。 */
 { code: "internal"; message: string };
+
+/**  绑定投递关联项目时的输入项。 */
+export type ApplicationProjectBindingInput = {
+	project_id: string,
+	variant_id?: string | null,
+};
+
+/**  列表/看板中的关联项目简报。 */
+export type ApplicationProjectBrief = {
+	project_id: string,
+	project_name: string,
+	variant_id?: string | null,
+	variant_label?: string | null,
+};
+
+/**  投递详情抽屉中的关联项目视图（含按优先级解析出的简历项目描述正文）。 */
+export type ApplicationProjectView = {
+	project_id: string,
+	project_name: string,
+	variant_id?: string | null,
+	variant_label?: string | null,
+	/**  优先级：显式绑定变体 -> 项目默认激活变体 -> `projects.resume_md`。 */
+	resolved_resume_md: string,
+};
 
 export type Article = {
 	id: string,
@@ -547,6 +584,30 @@ export type CreateInterviewQuestionInput = {
 	mastery_status?: MasteryStatus | null,
 };
 
+/**  新增面试轮次输入。 */
+export type CreateInterviewRoundInput = {
+	application_id: string,
+	round_name: string,
+	scheduled_at?: string | null,
+	result?: InterviewRoundResult | null,
+	summary?: string | null,
+};
+
+/**  新建投递输入。 */
+export type CreateJobApplicationInput = {
+	company: string,
+	role_title: string,
+	city?: string | null,
+	channel?: string | null,
+	job_url?: string | null,
+	resume_note?: string | null,
+	status?: JobApplicationStatus | null,
+	applied_on?: string | null,
+	jd_md?: string | null,
+	notes_md?: string | null,
+	projects?: ApplicationProjectBindingInput[] | null,
+};
+
 export type CreateKbFolderInput = {
 	parent_id?: string | null,
 	name: string,
@@ -670,7 +731,7 @@ export type DetectedSkill = {
 };
 
 /**  可被检索的实体类型，取值与 `search_docs.entity_type` 一一对应。 */
-export type EntityType = "project" | "pitfall" | "decision" | "harvest" | "skill" | "interview_question" | "note" | "prompt" | "article" | "topic";
+export type EntityType = "project" | "pitfall" | "decision" | "harvest" | "skill" | "interview_question" | "note" | "prompt" | "article" | "topic" | "job_application";
 
 export type EvidenceItem = {
 	blockId: string,
@@ -838,6 +899,72 @@ export type InterviewQuestionFilter = {
 	mastery_status?: MasteryStatus | null,
 };
 
+/**  单轮面试结果状态。 */
+export type InterviewRoundResult = "pending" | "waiting" | "passed" | "failed";
+
+/**  投递详情完整视图。 */
+export type JobApplicationDetail = {
+	id: string,
+	company: string,
+	role_title: string,
+	city: string,
+	channel: string,
+	job_url: string,
+	resume_note: string,
+	status: JobApplicationStatus,
+	applied_on?: string | null,
+	jd_md: string,
+	notes_md: string,
+	projects: ApplicationProjectView[],
+	rounds: JobInterviewRoundView[],
+	created_at: string,
+	updated_at: string,
+};
+
+/**  投递列表筛选条件。 */
+export type JobApplicationFilter = {
+	query?: string | null,
+	status?: JobApplicationStatus | null,
+	channel?: string | null,
+};
+
+/**  投递进展状态。 */
+export type JobApplicationStatus = "wishlist" | "applied" | "assessment" | "interview" | "pending_offer" | "offer" | "rejected" | "archived";
+
+/**  投递列表与状态看板摘要。 */
+export type JobApplicationSummary = {
+	id: string,
+	company: string,
+	role_title: string,
+	city: string,
+	channel: string,
+	job_url: string,
+	resume_note: string,
+	status: JobApplicationStatus,
+	applied_on?: string | null,
+	projects: ApplicationProjectBrief[],
+	latest_round?: string | null,
+	round_count: number,
+	note_count: number,
+	created_at: string,
+	updated_at: string,
+};
+
+/**  单轮面试视图（含关联知识库面经标题与目录路径）。 */
+export type JobInterviewRoundView = {
+	id: string,
+	application_id: string,
+	round_name: string,
+	scheduled_at?: string | null,
+	result: InterviewRoundResult,
+	summary: string,
+	note_id?: string | null,
+	note_title?: string | null,
+	note_folder_path?: string | null,
+	sort_order: number,
+	updated_at: string,
+};
+
 /**  Markdown 单篇或目录导出结果。 */
 export type KbExportResult = {
 	output_path: string,
@@ -916,12 +1043,23 @@ export type NoteBacklinks = {
 	projects: BacklinkItem[],
 	decisions: BacklinkItem[],
 	interview_questions: BacklinkItem[],
+	/**  指向本笔记作为面经的求职面试轮次。 */
+	interview_rounds: NoteInterviewRoundBacklink[],
 	/**  通过「从踩坑整理为笔记」创建的原始踩坑记录。 */
 	source_pitfalls: BacklinkItem[],
 	/**  引用了本笔记的其他笔记。 */
 	referenced_by_notes: BacklinkItem[],
 	/**  本笔记主动引用的其他笔记。 */
 	references_notes: LinkedNoteRef[],
+};
+
+/**  反向引用中的一条面试轮次来源（面经 ⇄ 投递抽屉）。 */
+export type NoteInterviewRoundBacklink = {
+	round_id: string,
+	round_name: string,
+	application_id: string,
+	company: string,
+	role_title: string,
 };
 
 /**  可主动引用知识笔记的来源实体类型。 */
@@ -1055,6 +1193,16 @@ export type Project = {
 	demo_url?: string | null,
 	/**  UTC RFC3339。 */
 	created_at: string,
+	updated_at: string,
+};
+
+/**  项目详情页反查的关联投递摘要。 */
+export type ProjectApplicationBacklink = {
+	application_id: string,
+	company: string,
+	role_title: string,
+	status: JobApplicationStatus,
+	variant_label?: string | null,
 	updated_at: string,
 };
 
@@ -1697,6 +1845,29 @@ export type UpdateInterviewQuestionInput = {
 	answer_md?: string | null,
 	follow_up_md?: string | null,
 	mastery_status?: MasteryStatus | null,
+};
+
+/**  更新面试轮次输入（`scheduled_at: Some("")` 表示清空时间）。 */
+export type UpdateInterviewRoundInput = {
+	round_name?: string | null,
+	scheduled_at?: string | null,
+	result?: InterviewRoundResult | null,
+	summary?: string | null,
+	sort_order?: number | null,
+};
+
+/**  更新投递输入（`applied_on: Some("")` 表示清空投递日期）。 */
+export type UpdateJobApplicationInput = {
+	company?: string | null,
+	role_title?: string | null,
+	city?: string | null,
+	channel?: string | null,
+	job_url?: string | null,
+	resume_note?: string | null,
+	status?: JobApplicationStatus | null,
+	applied_on?: string | null,
+	jd_md?: string | null,
+	notes_md?: string | null,
 };
 
 /**  更新目录输入（`parent_id: Some("")` 表示移动到根目录）。 */

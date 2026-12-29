@@ -1,0 +1,14 @@
+Atlas
+Copyright 2026 Atlas Contributors
+
+Atlas includes a localized agent skill (`.agents/skills/resume-improvement`)
+adapted from open-source work under the Apache License 2.0:
+
+1. LuJie CareerKit
+   https://github.com/Chozzc/Lujie-Careerkit
+   Copyright 2026 Chozzc
+   Licensed under the Apache License, Version 2.0.
+
+Atlas is not affiliated with or endorsed by the LuJie CareerKit project
+maintainers. Modifications were made to adapt the skill to Atlas's local-first
+engineering project archive and factual verification workflow.

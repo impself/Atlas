@@ -23,6 +23,7 @@ export function NoteBacklinksPanel({ noteId }: NoteBacklinksPanelProps) {
     ? data.projects.length +
       data.decisions.length +
       data.interview_questions.length +
+      data.interview_rounds.length +
       data.source_pitfalls.length +
       data.referenced_by_notes.length +
       data.references_notes.length
@@ -55,11 +56,24 @@ export function NoteBacklinksPanel({ noteId }: NoteBacklinksPanelProps) {
             data.projects.length === 0 &&
             data.decisions.length === 0 &&
             data.interview_questions.length === 0 &&
+            data.interview_rounds.length === 0 &&
             data.source_pitfalls.length === 0 &&
             data.referenced_by_notes.length === 0 ? (
               <p className="text-muted-foreground">暂无其他项目、决策、面试题或笔记引用本文。</p>
             ) : (
               <div className="flex flex-col gap-2">
+                {data && data.interview_rounds.length > 0 && (
+                  <BacklinkGroup
+                    heading="关联面试轮次"
+                    items={data.interview_rounds.map((r) => ({
+                      row_key: r.round_id,
+                      entity_id: r.application_id,
+                      title: `${r.company} · ${r.role_title}`,
+                      folder_path: r.round_name,
+                    }))}
+                    onOpen={(item) => navigate(`/career?app=${item.entity_id}`)}
+                  />
+                )}
                 {data && data.source_pitfalls.length > 0 && (
                   <BacklinkGroup
                     heading="来源踩坑（整理前原文）"
@@ -123,6 +137,7 @@ function BacklinkGroup({
 }: {
   heading: string;
   items: Array<{
+    row_key?: string;
     entity_id: string;
     title: string;
     project_id?: string | null;
@@ -130,6 +145,7 @@ function BacklinkGroup({
     folder_path?: string | null;
   }>;
   onOpen: (item: {
+    row_key?: string;
     entity_id: string;
     title: string;
     project_id?: string | null;
@@ -142,7 +158,7 @@ function BacklinkGroup({
       <p className="text-[11px] font-medium text-muted-foreground">{heading}</p>
       <ul className="divide-y rounded-md border bg-background">
         {items.map((item) => (
-          <li key={item.entity_id}>
+          <li key={item.row_key ?? item.entity_id}>
             <button
               type="button"
               onClick={() => onOpen(item)}

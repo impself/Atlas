@@ -794,3 +794,46 @@ SQLite 的 `ORDER BY` 在 `LIMIT` 之前执行。准确标题和更新时间参�
 对应代码：`src-tauri/src/commands/resume.rs`
 
 - **为什么每个 Command 都要 `Arc::clone(&state.xxx)`**：Tauri 传进来的 `state: State<'_, AppState>` 只是一次请求生命周期内的借用引用，而 `run_blocking(move || ...)` 会把闭包发送到独立阻塞线程池执行，编译器要求闭包必须满足 `'static`（不借用栈上短命引用）。`Arc::clone` 只把原子引用计数 +1（零数据拷贝），把所有权安全移进后台线程，类似 TypeScript 传对象引用但由编译期杜绝悬垂指针。
+
+
+## 阶段 I · 求职投递与项目、知识库联动伴学笔记
+
+### 6.23 ⭐ 用 `serde_json::Map` 替代超大 `json!({...})` 宏字面量 & 契约驱动清理 — Step I1
+
+对应代码：[archive.rs](../src-tauri/src/exporter/archive.rs#L336-L384)、[lib.rs](../src-tauri/src/lib.rs#L170-L205)
+
+- **为什么保留 `serde_json::Map` 循环**：Rust 的 `serde_json::json!({ "a": ..., "b": ... })` 是声明宏（`macro_rules!`），编译期会把每个键值对递归展开成嵌套表达式；当全库导出的表数量超过 30–40 张时，编译器容易触碰默认的宏展开递归深度上限（`recursion limit reached`）。改用运行期 `let mut map = serde_json::Map::new(); for table in [...] { map.insert(...); }`，心智模型等价于 TypeScript 的 `const map: Record<string, unknown> = {}; for (const t of tables) map[t] = query(t)`，彻底消除编译期宏递归瓶颈，后续增删表也只需维护一处字符串切片。
+- **`tauri-specta` 契约回收的闭环保障**：当从 `lib.rs` 的 `collect_commands![]` 移除下线命令并运行 `cargo test --lib export_bindings` 时，Rust 侧会自动重新生成 `src/bindings.ts` 并剔除废弃 DTO 与方法；此时 TypeScript `tsc --noEmit` 会立即在编译期标出前端任何残留的失效引用，杜绝“后端已删、前端还留着死调用”的运行时隐患。
+
+### 6.24 ⭐ 部分索引（Partial Index）与外键删除语义分层 — Step I2
+
+对应代码：[020_job_applications.sql](../src-tauri/src/db/migrations/020_job_applications.sql)、[migrations.rs](../src-tauri/src/db/migrations.rs#L920-L985)
+
+- **部分索引 `WHERE note_id IS NOT NULL`**：早期很多面试轮次还没写面经，`note_id` 都是 `NULL`。加上 `WHERE note_id IS NOT NULL` 后，SQLite 只索引真正关联了笔记的行，既加快知识库反向引用查询（`WHERE note_id = ?1`），又避免给大量空值建无用索引项。
+- **把「生命周期归属」刻进外键规则**：
+  - `job_application_projects.project_id` → `ON DELETE CASCADE`：项目没了，关联行无意义，随父级清除。
+  - `job_application_projects.variant_id` → `ON DELETE SET NULL`：删掉某个定制简历版本时，项目关联仍在，查询自动回退该项目默认主版本或 `projects.resume_md`。
+  - `job_interview_rounds.note_id` → `ON DELETE SET NULL`：删掉面经笔记只断开链接，面试轮次与简评保留；反之删除投递记录只会级联删轮次，绝不连带删掉 `kb_notes` 里的面经笔记。
+
+### 6.25 ⭐ 单一写事务四步串联与 `type-complexity` 结构体具名化 — Step I3
+
+对应代码：[career_service.rs](../src-tauri/src/services/career_service.rs)、[link_service.rs](../src-tauri/src/services/link_service.rs#L215-L245)
+
+- **单事务跨表联动（All-or-Nothing）**：`create_round_interview_note` 在同一个 `TransactionBehavior::Immediate` 写事务内完成「找/建根目录 `面经` → 新建预填模板的 `kb_notes` 并重建其搜索索引 → 回写 `job_interview_rounds.note_id` → 逐条 `INSERT OR IGNORE` 项目到笔记的 `references_note` 双向引用」，中途任一步失败（含 `?` 提前返回）时 `Transaction` 离开作用域自动回滚，绝不留下孤立空文件夹或悬空引用。
+- **多字段 SQL 行用命名结构体而非超长元组**：`clippy::type_complexity` 提醒避免超过若干成员的元组（如 `Option<(String, String, ...)>`）。抽成私有的 `IndexableAppRow` 与 `RoundStats` 后，字段语义清晰自解释（`app.company` 远胜 `row.0`），也彻底杜绝取值下标错位风险。
+- **三层回退查询 `COALESCE`**：在 SQL 里直接写 `COALESCE(v.content_md, av.content_md, p.resume_md)`，等价于 TypeScript 的 `explicitVariant?.content_md ?? activeVariant?.content_md ?? project.resume_md`，在数据库层一次完成“显式绑定版本 → 项目默认激活版本 → 兼容字段”的优先级解析，无需额外往返查询。
+
+### 6.26 ⭐ 跨模块 `async` IPC 透传与端到端类型闭环 — Step I4
+
+对应代码：[commands/career.rs](../src-tauri/src/commands/career.rs)、[lib.rs](../src-tauri/src/lib.rs#L305-L320)
+
+- **极薄适配层模式**：13 个 Tauri Command 全部只做两件事：`Arc::clone(&state.career)` 把服务句柄引用计数 +1 移入闭包，再交由 `run_blocking` 放到后台阻塞线程池执行。`commands/` 零 SQL、零业务判断；同时 `cargo test --lib tests::export_bindings` 自动刷新 `src/bindings.ts`，为前端 `CommandPalette`、列表/看板与作战抽屉提供编译期强类型保护。
+
+### 6.27 解析器的节点句柄与借用
+
+在 [html_dom.rs](../src-tauri/src/services/article_importer/html_dom.rs#L264)，`TreeSink` 类似 TypeScript 的接口：应用实现接口，HTML 解析库通过接口询问元素身份和修改树结构。每个句柄保留节点编号与 `QualName`，后者含原始元素名和命名空间。`elem_name` 借用句柄里的名称，Rust 会限制引用的使用期限。节点身份比较仍使用编号，页面正文的提取则沿用节点树和可读性评分。
+
+### 6.28 结构化错误与模型输出校验
+
+- [AI 错误测试](../src-tauri/src/services/ai_service.rs#L627) 使用 `matches!` 取出 `Err(AppError::Internal(message))` 里的值。Rust 枚举可以携带数据，像带 `code` 的 TypeScript 联合类型。这里直接核对服务保留的上游消息，`Display` 的前缀只负责显示。
+- [简历服务](../src-tauri/src/services/resume_variant_service.rs#L478) 使用 `retain_mut` 逐项核对草稿字段：修改内容并返回是否保留该项。找不到原文行动的项不会进入草稿；结果字段只有在验证或成果材料中找到原句时才保留。展示用 Markdown 在核对之后生成。

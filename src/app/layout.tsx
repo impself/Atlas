@@ -5,7 +5,10 @@ import {
   AlertCircle,
   BookOpen,
   BookSearch,
+  BriefcaseBusiness,
   Bug,
+  ChevronDown,
+  ChevronRight,
   FolderKanban,
   FolderOpen,
   Layers,
@@ -27,22 +30,45 @@ import { useProjects } from "@/features/projects/api";
 import { loadProjectHub } from "@/features/projects/load-project-hub";
 import { cn } from "@/lib/utils";
 import { flushAllDirty, useDirtyStore } from "@/stores/dirty";
-import { applyTheme, useUiStore } from "@/stores/ui";
+import { applyTheme, useUiStore, type NavGroupKey } from "@/stores/ui";
 import { useCloseGuard } from "./close-guard";
 
-/** 一级导航。 */
-const NAV_ITEMS = [
-  { to: "/projects", label: "项目档案", icon: FolderKanban },
-  { to: "/reading", label: "阅读馆", icon: Library },
-  { to: "/reading-notes", label: "阅读笔记", icon: NotebookPen },
-  { to: "/topics", label: "学习专题", icon: FolderOpen },
-  { to: "/research", label: "资料研究", icon: BookSearch },
-  { to: "/profile", label: "个人画像", icon: UserRound },
-  { to: "/kb", label: "知识库", icon: BookOpen },
-  { to: "/prompts", label: "提示词管理", icon: MessageSquareText },
-  { to: "/pitfalls", label: "全局踩坑库", icon: Bug },
-  { to: "/skills", label: "技术栈词典", icon: Layers },
-] as const;
+interface NavItem {
+  to: string;
+  label: string;
+  icon: typeof FolderKanban;
+  exact?: boolean;
+}
+
+const NAV_GROUPS: { key: NavGroupKey; label: string; items: readonly NavItem[] }[] = [
+  {
+    key: "engineering",
+    label: "工程与项目",
+    items: [
+      { to: "/projects", label: "项目档案", icon: FolderKanban },
+      { to: "/pitfalls", label: "全局踩坑库", icon: Bug },
+      { to: "/skills", label: "技术栈词典", icon: Layers },
+    ],
+  },
+  {
+    key: "knowledge",
+    label: "阅读与知识",
+    items: [
+      { to: "/kb", label: "知识库", icon: BookOpen },
+      { to: "/reading", label: "阅读馆", icon: Library },
+      { to: "/reading-notes", label: "阅读笔记", icon: NotebookPen },
+      { to: "/topics", label: "学习专题", icon: FolderOpen },
+      { to: "/research", label: "资料研究", icon: BookSearch },
+      { to: "/profile", label: "个人画像", icon: UserRound },
+      { to: "/prompts", label: "提示词管理", icon: MessageSquareText },
+    ],
+  },
+  {
+    key: "career",
+    label: "求职与投递",
+    items: [{ to: "/career", label: "求职投递", icon: BriefcaseBusiness }],
+  },
+];
 
 /** 快捷键提示按平台显示：macOS 用 ⌘，其余系统用 Ctrl。 */
 const MOD = navigator.userAgent.includes("Mac") ? "⌘" : "Ctrl";
@@ -125,6 +151,8 @@ export function AppShell() {
   const location = useLocation();
   const collapsed = useUiStore((state) => state.sidebarCollapsed);
   const toggleSidebar = useUiStore((state) => state.toggleSidebar);
+  const navGroupsCollapsed = useUiStore((state) => state.navGroupsCollapsed);
+  const toggleNavGroup = useUiStore((state) => state.toggleNavGroup);
   const setCommandPaletteOpen = useUiStore((state) => state.setCommandPaletteOpen);
   const theme = useUiStore((state) => state.theme);
   const projects = useProjects();
@@ -185,9 +213,11 @@ export function AppShell() {
       collapsed && "justify-center px-0",
     );
 
-  /** 导航高亮判断与 NavLink 一致：当前路径等于它，或落在它的子路径下。 */
-  const isActivePath = (to: string) =>
-    location.pathname === to || location.pathname.startsWith(`${to}/`);
+  /** 导航高亮判断：标明 exact 时仅精确匹配，避免 `/career` 与 `/career/resumes` 同时高亮。 */
+  const isActivePath = (to: string, exact = false) =>
+    exact
+      ? location.pathname === to
+      : location.pathname === to || location.pathname.startsWith(`${to}/`);
 
   const searchButton = (
     <Button
@@ -243,41 +273,65 @@ export function AppShell() {
           )}
         </div>
 
-        <nav className="flex flex-col gap-0.5 px-2 py-1">
-          {NAV_ITEMS.map(({ to, label, icon: Icon }) => {
-            const isActive = isActivePath(to);
-            const link = (
-              <NavLink key={to} to={to} className={linkClass(isActive)}>
-                {isActive && (
-                  <motion.span
-                    layoutId="atlas-nav-active-pill"
-                    transition={{ type: "spring", stiffness: 460, damping: 36 }}
-                    className="pointer-events-none absolute inset-0 rounded-md bg-sidebar-accent shadow-xs"
-                  />
+        <nav className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2 py-1.5">
+          {NAV_GROUPS.map((group) => {
+            const groupCollapsed = !collapsed && navGroupsCollapsed[group.key];
+            return (
+              <div key={group.key} className="flex flex-col gap-0.5">
+                {!collapsed ? (
+                  <button
+                    type="button"
+                    onClick={() => toggleNavGroup(group.key)}
+                    className="flex items-center gap-1 rounded px-1.5 py-1 text-left text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+                  >
+                    {groupCollapsed ? (
+                      <ChevronRight className="size-3 shrink-0" />
+                    ) : (
+                      <ChevronDown className="size-3 shrink-0" />
+                    )}
+                    <span className="truncate">{group.label}</span>
+                  </button>
+                ) : (
+                  <div className="my-1 border-t border-sidebar-border/70 first:hidden" />
                 )}
-                <Icon className="relative z-10 size-4 shrink-0" />
-                {!collapsed && <span className="relative z-10 truncate">{label}</span>}
-              </NavLink>
-            );
-            return collapsed ? (
-              <SideTooltip key={to} label={label}>
-                {link}
-              </SideTooltip>
-            ) : (
-              link
+                {!groupCollapsed &&
+                  group.items.map(({ to, label, icon: Icon, exact }) => {
+                    const isActive = isActivePath(to, exact);
+                    const link = (
+                      <NavLink key={to} to={to} className={linkClass(isActive)}>
+                        {isActive && (
+                          <motion.span
+                            layoutId="atlas-nav-active-pill"
+                            transition={{ type: "spring", stiffness: 460, damping: 36 }}
+                            className="pointer-events-none absolute inset-0 rounded-md bg-sidebar-accent shadow-xs"
+                          />
+                        )}
+                        <Icon className="relative z-10 size-4 shrink-0" />
+                        {!collapsed && <span className="relative z-10 truncate">{label}</span>}
+                      </NavLink>
+                    );
+                    return collapsed ? (
+                      <SideTooltip key={to} label={label}>
+                        {link}
+                      </SideTooltip>
+                    ) : (
+                      link
+                    );
+                  })}
+                {!collapsed &&
+                  !groupCollapsed &&
+                  group.key === "engineering" &&
+                  quickProjects.length > 0 && (
+                    <div className="mt-1 flex flex-col gap-0.5 border-l border-sidebar-border/70 pl-2">
+                      {quickProjects.map((project) => (
+                        <QuickProjectLink key={project.id} project={project} />
+                      ))}
+                    </div>
+                  )}
+              </div>
             );
           })}
         </nav>
-
-        {!collapsed && quickProjects.length > 0 && (
-          <div className="mt-2 flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto border-t px-2 pt-3">
-            <span className="px-2 text-[11px] font-medium text-muted-foreground">项目</span>
-            {quickProjects.map((project) => (
-              <QuickProjectLink key={project.id} project={project} />
-            ))}
-          </div>
-        )}
-        {(collapsed || quickProjects.length === 0) && <div className="flex-1" />}
 
         <div className="border-t p-2">
           {collapsed ? (

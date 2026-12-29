@@ -1,8 +1,36 @@
 import { create } from "zustand";
 
 export type ThemeMode = "light" | "dark" | "system";
+export type NavGroupKey = "engineering" | "knowledge" | "career";
 
 const THEME_STORAGE_KEY = "atlas.theme";
+const NAV_GROUPS_STORAGE_KEY = "atlas.nav-groups";
+
+const DEFAULT_COLLAPSED_GROUPS: Record<NavGroupKey, boolean> = {
+  engineering: false,
+  knowledge: false,
+  career: false,
+};
+
+function loadInitialCollapsedGroups(): Record<NavGroupKey, boolean> {
+  try {
+    const raw = window.localStorage.getItem(NAV_GROUPS_STORAGE_KEY);
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        const rec = parsed as Partial<Record<NavGroupKey, unknown>>;
+        return {
+          engineering: rec.engineering === true,
+          knowledge: rec.knowledge === true,
+          career: rec.career === true,
+        };
+      }
+    }
+  } catch {
+    // 忽略不可访问或损坏的 localStorage
+  }
+  return { ...DEFAULT_COLLAPSED_GROUPS };
+}
 
 function loadInitialTheme(): ThemeMode {
   try {
@@ -25,6 +53,8 @@ export function applyTheme(mode: ThemeMode): void {
 interface UiState {
   sidebarCollapsed: boolean;
   toggleSidebar: () => void;
+  navGroupsCollapsed: Record<NavGroupKey, boolean>;
+  toggleNavGroup: (group: NavGroupKey) => void;
   commandPaletteOpen: boolean;
   setCommandPaletteOpen: (open: boolean) => void;
   theme: ThemeMode;
@@ -39,6 +69,19 @@ interface UiState {
 export const useUiStore = create<UiState>((set, get) => ({
   sidebarCollapsed: false,
   toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
+  navGroupsCollapsed: loadInitialCollapsedGroups(),
+  toggleNavGroup: (group) => {
+    const next = {
+      ...get().navGroupsCollapsed,
+      [group]: !get().navGroupsCollapsed[group],
+    };
+    try {
+      window.localStorage.setItem(NAV_GROUPS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // 忽略存储限制
+    }
+    set({ navGroupsCollapsed: next });
+  },
   commandPaletteOpen: false,
   setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
   theme: loadInitialTheme(),

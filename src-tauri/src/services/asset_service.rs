@@ -525,6 +525,12 @@ fn collect_referenced_assets(conn: &Connection, paths: &mut HashSet<String>) -> 
             "article_images",
             "SELECT rel_path FROM article_images WHERE rel_path LIKE 'assets/%'",
         ),
+        (
+            "job_applications",
+            "SELECT jd_md || '\n' || notes_md
+             FROM job_applications
+             WHERE jd_md LIKE '%assets/%' OR notes_md LIKE '%assets/%'",
+        ),
     ];
     for (table, sql) in queries {
         // 迁移前快照可能还没有新增的表。

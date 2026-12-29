@@ -68,7 +68,8 @@ impl SearchService {
                       + (SELECT EXISTS(SELECT 1 FROM interview_questions))
                       + (SELECT EXISTS(SELECT 1 FROM kb_notes))
                       + (SELECT EXISTS(SELECT 1 FROM prompts))
-                      + (SELECT EXISTS(SELECT 1 FROM articles))",
+                      + (SELECT EXISTS(SELECT 1 FROM articles))
+                      + (SELECT EXISTS(SELECT 1 FROM job_applications))",
                 [],
                 |row| row.get(0),
             )?;
@@ -469,6 +470,9 @@ impl SearchService {
             // 10. 学习专题
             total += crate::services::reading_learning_service::index_all_topics(&tx)?;
 
+            // 11. 求职投递
+            total += crate::services::career_service::index_all_applications(&tx)?;
+
             SearchIndexer::finish_bulk_rebuild(&tx)?;
             tx.commit()?;
             Ok::<u32, crate::domain::error::AppError>(total)
@@ -735,6 +739,7 @@ fn parse_entity_type(value: &str) -> Option<EntityType> {
         "prompt" => EntityType::Prompt,
         "article" => EntityType::Article,
         "topic" => EntityType::Topic,
+        "job_application" => EntityType::JobApplication,
         _ => return None,
     })
 }

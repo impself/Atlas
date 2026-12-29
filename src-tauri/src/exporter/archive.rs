@@ -333,48 +333,60 @@ impl ExportService {
     /// 导出可读的全量 JSON 归档（覆盖全部核心业务表）。
     pub fn export_full_json(&self, dest_path: &Path) -> AppResult<String> {
         let json = self.db.with_conn(|conn| {
-            let dump = serde_json::json!({
-                "format": "atlas-json-v1",
-                "exported_at": crate::domain::now_utc_rfc3339(),
-                "projects": query_table_json(conn, "projects")?,
-                "skills": query_table_json(conn, "skills")?,
-                "project_skills": query_table_json(conn, "project_skills")?,
-                "pitfalls": query_table_json(conn, "pitfalls")?,
-                "pitfall_skills": query_table_json(conn, "pitfall_skills")?,
-                "decisions": query_table_json(conn, "decisions")?,
-                "harvests": query_table_json(conn, "harvests")?,
-                "interview_questions": query_table_json(conn, "interview_questions")?,
-                "kb_folders": query_table_json(conn, "kb_folders")?,
-                "kb_notes": query_table_json(conn, "kb_notes")?,
-                "kb_note_skills": query_table_json(conn, "kb_note_skills")?,
-                "prompt_categories": query_table_json(conn, "prompt_categories")?,
-                "prompts": query_table_json(conn, "prompts")?,
-                "entity_links": query_table_json(conn, "entity_links")?,
-                "articles": query_table_json(conn, "articles")?,
-                "article_blocks": query_table_json(conn, "article_blocks")?,
-                "article_images": query_table_json(conn, "article_images")?,
-                "article_reading_states": query_table_json(conn, "article_reading_states")?,
-                "reading_preferences": query_table_json(conn, "reading_preferences")?,
-                "reading_feedback": query_table_json(conn, "reading_feedback")?,
-                "article_analyses": query_table_json(conn, "article_analyses")?,
-                "article_classifications": query_table_json(conn, "article_classifications")?,
-                "article_tags": query_table_json(conn, "article_tags")?,
-                "tag_aliases": query_table_json(conn, "tag_aliases")?,
-                "tag_relations": query_table_json(conn, "tag_relations")?,
-                "tag_merge_suggestions": query_table_json(conn, "tag_merge_suggestions")?,
-                "article_chat_turns": query_table_json(conn, "article_chat_turns")?,
-                "article_chat_memories": query_table_json(conn, "article_chat_memories")?,
-                "research_reports": query_table_json(conn, "research_reports")?,
-                "practice_runs": query_table_json(conn, "practice_runs")?,
-                "reading_topics": query_table_json(conn, "reading_topics")?,
-                "topic_articles": query_table_json(conn, "topic_articles")?,
-                "topic_notes": query_table_json(conn, "topic_notes")?,
-                "topic_reports": query_table_json(conn, "topic_reports")?,
-                "reader_insights": query_table_json(conn, "reader_insights")?,
-                "insightlens_id_map": query_table_json(conn, "insightlens_id_map")?,
-                "project_resume_variants": query_table_json(conn, "project_resume_variants")?,
-            });
-            serde_json::to_string_pretty(&dump)
+            let mut map = serde_json::Map::new();
+            map.insert("format".into(), serde_json::json!("atlas-json-v1"));
+            map.insert(
+                "exported_at".into(),
+                serde_json::json!(crate::domain::now_utc_rfc3339()),
+            );
+            for table in [
+                "projects",
+                "skills",
+                "project_skills",
+                "pitfalls",
+                "pitfall_skills",
+                "decisions",
+                "harvests",
+                "interview_questions",
+                "kb_folders",
+                "kb_notes",
+                "kb_note_skills",
+                "prompt_categories",
+                "prompts",
+                "entity_links",
+                "articles",
+                "article_blocks",
+                "article_images",
+                "article_reading_states",
+                "reading_preferences",
+                "reading_feedback",
+                "article_analyses",
+                "article_classifications",
+                "article_tags",
+                "tag_aliases",
+                "tag_relations",
+                "tag_merge_suggestions",
+                "article_chat_turns",
+                "article_chat_memories",
+                "research_reports",
+                "practice_runs",
+                "reading_topics",
+                "topic_articles",
+                "topic_notes",
+                "topic_reports",
+                "reader_insights",
+                "insightlens_id_map",
+                "project_resume_variants",
+                "job_applications",
+                "job_application_projects",
+                "job_interview_rounds",
+            ] {
+                map.insert(
+                    table.into(),
+                    serde_json::Value::Array(query_table_json(conn, table)?),
+                );
+            }
+            serde_json::to_string_pretty(&serde_json::Value::Object(map))
                 .map_err(|err| AppError::Internal(format!("序列化 JSON 失败: {err}")))
         })?;
         if let Some(parent) = dest_path.parent() {

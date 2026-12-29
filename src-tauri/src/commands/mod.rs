@@ -7,6 +7,7 @@
 pub mod ai;
 pub mod asset;
 pub mod backup;
+pub mod career;
 pub mod decision;
 pub mod export;
 pub mod harvest;

@@ -88,6 +88,12 @@ export const router = createBrowserRouter([
           Component: async () => (await import("@/features/settings/settings-page")).SettingsPage,
         },
       },
+      {
+        path: "career",
+        lazy: {
+          Component: async () => (await import("@/features/career/career-page")).CareerPage,
+        },
+      },
       { path: "*", element: <Navigate to="/projects" replace /> },
     ],
   },

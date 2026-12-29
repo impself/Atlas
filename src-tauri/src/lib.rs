@@ -28,11 +28,12 @@ use crate::{
     exporter::archive::ExportService,
     services::{
         ai_service::AiService, asset_service::AssetService, backup_service::BackupService,
-        decision_service::DecisionService, harvest_service::HarvestService,
-        insightlens_import_service::InsightLensImportService, interview_service::InterviewService,
-        kb_service::KbService, link_service::LinkService, pitfall_service::PitfallService,
-        project_service::ProjectService, prompt_service::PromptService,
-        reading_ai_service::ReadingAiService, reading_learning_service::ReadingLearningService,
+        career_service::CareerService, decision_service::DecisionService,
+        harvest_service::HarvestService, insightlens_import_service::InsightLensImportService,
+        interview_service::InterviewService, kb_service::KbService, link_service::LinkService,
+        pitfall_service::PitfallService, project_service::ProjectService,
+        prompt_service::PromptService, reading_ai_service::ReadingAiService,
+        reading_learning_service::ReadingLearningService,
         reading_links_service::ReadingLinksService,
         reading_research_service::ReadingResearchService, reading_service::ReadingService,
         resume_variant_service::ResumeVariantService, search_service::SearchService,
@@ -58,6 +59,7 @@ pub struct AppState {
     pub insightlens_import: Arc<InsightLensImportService>,
     pub tasks: Arc<TaskManager>,
     pub links: Arc<LinkService>,
+    pub career: Arc<CareerService>,
     pub ai: Arc<AiService>,
     pub resume_variants: Arc<ResumeVariantService>,
     pub search: Arc<SearchService>,
@@ -82,6 +84,7 @@ impl AppState {
         let kb = Arc::new(KbService::new(db.clone(), events.clone()));
         let prompts = Arc::new(PromptService::new(db.clone(), events.clone()));
         let reading = Arc::new(ReadingService::new(db.clone(), events.clone()));
+        let career = Arc::new(CareerService::new(db.clone(), events.clone()));
         let links = Arc::new(LinkService::new(db.clone(), events));
         let ai = Arc::new(AiService::new(data_dir, db.clone()));
         let resume_variants = Arc::new(ResumeVariantService::new(db.clone()));
@@ -139,6 +142,7 @@ impl AppState {
             insightlens_import,
             tasks,
             links,
+            career,
             ai,
             resume_variants,
             search,
@@ -321,6 +325,20 @@ fn ipc_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::link::get_note_backlinks,
             commands::link::extract_note_from_pitfall,
             commands::link::list_derived_notes_from_pitfall,
+            // Career Applications (Stage I)
+            commands::career::list_job_applications,
+            commands::career::get_job_application,
+            commands::career::create_job_application,
+            commands::career::update_job_application,
+            commands::career::set_job_application_projects,
+            commands::career::delete_job_application,
+            commands::career::create_interview_round,
+            commands::career::update_interview_round,
+            commands::career::delete_interview_round,
+            commands::career::create_round_interview_note,
+            commands::career::bind_round_existing_note,
+            commands::career::unbind_round_note,
+            commands::career::list_project_applications,
             // AI Assistant
             commands::ai::get_ai_config,
             commands::ai::save_ai_config,
