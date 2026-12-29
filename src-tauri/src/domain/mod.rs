@@ -12,6 +12,11 @@ pub mod pitfall;
 pub mod project;
 pub mod project_import;
 pub mod prompt;
+pub mod reading;
+pub mod reading_ai;
+pub mod reading_learning;
+pub mod reading_research;
+pub mod resume;
 pub mod skill;
 
 /// 当前 UTC 日期（`YYYY-MM-DD`），用于 ADR 默认决策日期。

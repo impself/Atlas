@@ -205,10 +205,14 @@ dependencies = [
 name = "atlas"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "chrono",
  "hex",
+ "html5ever",
+ "markup5ever",
  "r2d2",
  "r2d2_sqlite",
+ "regex",
  "rusqlite",
  "rusqlite_migration",
  "serde",
@@ -223,6 +227,7 @@ dependencies = [
  "tauri-specta",
  "thiserror 2.0.24",
  "ureq",
+ "url",
  "uuid",
  "zip",
 ]

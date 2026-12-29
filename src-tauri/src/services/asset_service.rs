@@ -75,6 +75,58 @@ impl AssetService {
         Ok(format!("{ASSET_DIR_NAME}/{filename}"))
     }
 
+    /// 校验图片格式与自定义大小上限，按 SHA-256 去重写入 `$APPDATA/assets/<hash>.<ext>`，
+    /// 返回 `(rel_path, mime, created_new)`；`created_new` 仅在本次新建磁盘文件时为 `true`，
+    /// 供事务回滚安全清理而不误删既有共享图片。
+    pub(crate) fn save_image_checked(
+        &self,
+        bytes: &[u8],
+        ext_hint: Option<&str>,
+        max_bytes: usize,
+        max_pixels: u64,
+    ) -> AppResult<(String, &'static str, bool)> {
+        if bytes.is_empty() {
+            return Err(AppError::Validation("图片内容不能为空".into()));
+        }
+        if bytes.len() > max_bytes {
+            return Err(AppError::Validation(format!(
+                "单张图片不能超过 {} MB",
+                max_bytes / (1024 * 1024)
+            )));
+        }
+        let ext = detect_image_ext(bytes, ext_hint)?;
+        if ext == "gif" {
+            validate_single_frame_gif(bytes, max_pixels).map_err(AppError::Validation)?;
+        } else {
+            check_image_dimensions(ext, bytes, max_pixels).map_err(AppError::Validation)?;
+        }
+        let mime = match ext {
+            "png" => "image/png",
+            "jpg" | "jpeg" => "image/jpeg",
+            "webp" => "image/webp",
+            "gif" => "image/gif",
+            _ => return Err(AppError::Validation("不支持的图片格式".into())),
+        };
+        let hash = hex::encode(Sha256::digest(bytes));
+        let filename = format!("{hash}.{ext}");
+        let dir = self.assets_dir();
+        fs::create_dir_all(&dir)
+            .map_err(|err| AppError::Internal(format!("创建图片目录失败: {err}")))?;
+        let target = dir.join(&filename);
+        let mut created_new = false;
+        if !target.exists() {
+            let staging = dir.join(format!("{filename}.tmp"));
+            fs::write(&staging, bytes)
+                .map_err(|err| AppError::Internal(format!("写入临时图片失败: {err}")))?;
+            if let Err(err) = fs::rename(&staging, &target) {
+                let _ = fs::remove_file(&staging);
+                return Err(AppError::Internal(format!("落盘图片失败: {err}")));
+            }
+            created_new = true;
+        }
+        Ok((format!("{ASSET_DIR_NAME}/{filename}"), mime, created_new))
+    }
+
     /// 扫描当前数据库和保留快照均未引用的图片。
     pub fn scan_orphans(&self) -> AppResult<Vec<OrphanAsset>> {
         let dir = self.assets_dir();
@@ -229,6 +281,175 @@ fn detect_image_ext(bytes: &[u8], _ext_hint: Option<&str>) -> AppResult<&'static
     ))
 }
 
+/// 校验 GIF 文件头与帧数：仅允许单帧静态 GIF，并检查每一帧的宽高与像素上限（防图片炸弹）。
+pub(crate) fn validate_single_frame_gif(bytes: &[u8], max_pixels: u64) -> Result<(), String> {
+    if bytes.len() < 14 || (!bytes.starts_with(b"GIF87a") && !bytes.starts_with(b"GIF89a")) {
+        return Err("无效的 GIF 文件头".into());
+    }
+    let width = u64::from(u16::from_le_bytes([bytes[6], bytes[7]]));
+    let height = u64::from(u16::from_le_bytes([bytes[8], bytes[9]]));
+    if width == 0 || height == 0 || width.saturating_mul(height) > max_pixels {
+        return Err("GIF 图片尺寸异常或超过像素上限".into());
+    }
+    let mut pos = 13usize;
+    let packed = bytes[10];
+    if packed & 0x80 != 0 {
+        let gct_size = 3usize << ((packed & 0x07) + 1);
+        pos = pos.saturating_add(gct_size);
+    }
+    let mut frames = 0usize;
+    while pos < bytes.len() {
+        match bytes[pos] {
+            0x3B => break,
+            0x21 => {
+                // 扩展块：跳过 label 与全部 sub-blocks
+                pos = pos.saturating_add(2);
+                while pos < bytes.len() {
+                    let sub_len = usize::from(bytes[pos]);
+                    pos = pos.saturating_add(1);
+                    if sub_len == 0 {
+                        break;
+                    }
+                    pos = pos.saturating_add(sub_len);
+                }
+            }
+            0x2C => {
+                frames += 1;
+                if frames > 1 {
+                    return Err("暂不支持动态 GIF 图片".into());
+                }
+                if pos + 10 > bytes.len() {
+                    return Err("GIF 图像描述符截断".into());
+                }
+                let fw = u64::from(u16::from_le_bytes([bytes[pos + 5], bytes[pos + 6]]));
+                let fh = u64::from(u16::from_le_bytes([bytes[pos + 7], bytes[pos + 8]]));
+                if fw == 0 || fh == 0 || fw.saturating_mul(fh) > max_pixels {
+                    return Err("GIF 帧尺寸异常或超过像素上限".into());
+                }
+                let ipacked = bytes[pos + 9];
+                pos = pos.saturating_add(10);
+                if ipacked & 0x80 != 0 {
+                    let lct_size = 3usize << ((ipacked & 0x07) + 1);
+                    pos = pos.saturating_add(lct_size);
+                }
+                // LZW minimum code size
+                pos = pos.saturating_add(1);
+                while pos < bytes.len() {
+                    let sub_len = usize::from(bytes[pos]);
+                    pos = pos.saturating_add(1);
+                    if sub_len == 0 {
+                        break;
+                    }
+                    pos = pos.saturating_add(sub_len);
+                }
+            }
+            _ => break,
+        }
+    }
+    if frames != 1 {
+        return Err("GIF 图片缺少有效静态帧或包含多帧动画".into());
+    }
+    Ok(())
+}
+
+/// 读取 PNG/JPEG/WebP 头部宽高，校验像素总数未超 `max_pixels`。
+pub(crate) fn check_image_dimensions(
+    ext: &str,
+    bytes: &[u8],
+    max_pixels: u64,
+) -> Result<(), String> {
+    let dims: Option<(u64, u64)> = match ext {
+        "png" if bytes.len() >= 24 && &bytes[12..16] == b"IHDR" => {
+            let w = u64::from(u32::from_be_bytes([
+                bytes[16], bytes[17], bytes[18], bytes[19],
+            ]));
+            let h = u64::from(u32::from_be_bytes([
+                bytes[20], bytes[21], bytes[22], bytes[23],
+            ]));
+            Some((w, h))
+        }
+        "jpg" | "jpeg" => parse_jpeg_dimensions(bytes),
+        "webp" => parse_webp_dimensions(bytes),
+        _ => None,
+    };
+    if let Some((w, h)) = dims
+        && (w == 0 || h == 0 || w.saturating_mul(h) > max_pixels)
+    {
+        return Err(format!("图片尺寸 ({w}×{h}) 异常或超过像素上限"));
+    }
+    Ok(())
+}
+
+fn parse_jpeg_dimensions(bytes: &[u8]) -> Option<(u64, u64)> {
+    if bytes.len() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
+        return None;
+    }
+    let mut i = 2usize;
+    while i + 3 < bytes.len() {
+        if bytes[i] != 0xFF {
+            i += 1;
+            continue;
+        }
+        while i < bytes.len() && bytes[i] == 0xFF {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            return None;
+        }
+        let marker = bytes[i];
+        i += 1;
+        if marker == 0xD9 || marker == 0xDA {
+            return None;
+        }
+        if (0xD0..=0xD7).contains(&marker) || marker == 0x01 {
+            continue;
+        }
+        if i + 2 > bytes.len() {
+            return None;
+        }
+        let seg_len = usize::from(u16::from_be_bytes([bytes[i], bytes[i + 1]]));
+        if seg_len < 2 || i + seg_len > bytes.len() {
+            return None;
+        }
+        if matches!(
+            marker,
+            0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF
+        ) && seg_len >= 7
+        {
+            let h = u64::from(u16::from_be_bytes([bytes[i + 3], bytes[i + 4]]));
+            let w = u64::from(u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]));
+            return Some((w, h));
+        }
+        i += seg_len;
+    }
+    None
+}
+
+fn parse_webp_dimensions(bytes: &[u8]) -> Option<(u64, u64)> {
+    if bytes.len() < 30 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WEBP" {
+        return None;
+    }
+    match &bytes[12..16] {
+        b"VP8X" if bytes.len() >= 30 => {
+            let w = u64::from(u32::from_le_bytes([bytes[24], bytes[25], bytes[26], 0])) + 1;
+            let h = u64::from(u32::from_le_bytes([bytes[27], bytes[28], bytes[29], 0])) + 1;
+            Some((w, h))
+        }
+        b"VP8L" if bytes.len() >= 25 => {
+            let bits = u32::from_le_bytes([bytes[21], bytes[22], bytes[23], bytes[24]]);
+            let w = u64::from((bits & 0x3FFF) + 1);
+            let h = u64::from(((bits >> 14) & 0x3FFF) + 1);
+            Some((w, h))
+        }
+        b"VP8 " if bytes.len() >= 30 => {
+            let w = u64::from(u16::from_le_bytes([bytes[26], bytes[27]]) & 0x3FFF);
+            let h = u64::from(u16::from_le_bytes([bytes[28], bytes[29]]) & 0x3FFF);
+            Some((w, h))
+        }
+        _ => None,
+    }
+}
+
 fn collect_referenced_assets(conn: &Connection, paths: &mut HashSet<String>) -> AppResult<()> {
     let project_fields = if conn.column_exists(None, "projects", "architecture_md")? {
         "SELECT overview_md || '\n' || responsibilities_md || '\n' || intro_short_md ||
@@ -295,6 +516,14 @@ fn collect_referenced_assets(conn: &Connection, paths: &mut HashSet<String>) -> 
         (
             "kb_notes",
             "SELECT content_md FROM kb_notes WHERE content_md LIKE '%assets/%'",
+        ),
+        (
+            "articles",
+            "SELECT markdown FROM articles WHERE markdown LIKE '%assets/%'",
+        ),
+        (
+            "article_images",
+            "SELECT rel_path FROM article_images WHERE rel_path LIKE 'assets/%'",
         ),
     ];
     for (table, sql) in queries {

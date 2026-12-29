@@ -7,7 +7,7 @@
 use rusqlite_migration::{M, Migrations};
 
 /// 当前最新迁移版本号，供 `Db::open` 与备份/归档校验共用单一真源。
-pub const LATEST_VERSION: usize = 13;
+pub const LATEST_VERSION: usize = 19;
 
 /// 全部迁移，按版本号升序排列。
 pub fn all() -> Migrations<'static> {
@@ -26,6 +26,18 @@ pub fn all() -> Migrations<'static> {
         M::up(include_str!("migrations/011_prompt_categories.sql")),
         M::up(include_str!("migrations/012_prompts.sql")),
         M::up(include_str!("migrations/013_search_index_v2.sql")),
+        M::up(include_str!("migrations/014_reading_library.sql")),
+        M::up(include_str!("migrations/015_reading_analysis_and_tags.sql")),
+        M::up(include_str!(
+            "migrations/016_reading_assistant_and_research.sql"
+        )),
+        M::up(include_str!(
+            "migrations/017_reading_notes_topics_practice_profile.sql"
+        )),
+        M::up(include_str!(
+            "migrations/018_reading_project_links_and_migration_map.sql"
+        )),
+        M::up(include_str!("migrations/019_project_resume_variants.sql")),
     ])
 }
 
@@ -622,6 +634,287 @@ mod tests {
                 "skills",
             ]
         );
+    }
+
+    #[test]
+    fn migration_014_adds_reading_library_tables_and_constraints() {
+        let mut conn = Connection::open_in_memory().expect("open");
+        conn.pragma_update(None, "foreign_keys", "ON")
+            .expect("foreign keys");
+        all().to_version(&mut conn, 13).expect("apply v13");
+        exec(
+            &conn,
+            "INSERT INTO projects (id, name) VALUES ('p1', 'Atlas')",
+        )
+        .expect("project");
+
+        all().to_version(&mut conn, 14).expect("upgrade to v14");
+        let project_count: i64 = conn
+            .query_row("SELECT count(*) FROM projects", [], |r| r.get(0))
+            .expect("count projects");
+        assert_eq!(project_count, 1);
+
+        exec(
+            &conn,
+            "INSERT INTO articles (id, title, source_url, content_hash, markdown)
+             VALUES ('a1', '标题1', 'https://example.com/p', 'h1', '正文1')",
+        )
+        .expect("insert a1");
+        let dup = exec(
+            &conn,
+            "INSERT INTO articles (id, title, source_url, content_hash, markdown)
+             VALUES ('a2', '标题重复', 'https://example.com/p', 'h1', '正文重复')",
+        );
+        assert!(is_constraint_violation(&dup.unwrap_err()));
+
+        // 同来源不同内容指纹可共存，且不同版本共用 block_0001
+        exec(
+            &conn,
+            "INSERT INTO articles (id, title, source_url, content_hash, markdown)
+             VALUES ('a2', '标题2', 'https://example.com/p', 'h2', '正文2')",
+        )
+        .expect("insert a2");
+        exec(
+            &conn,
+            "INSERT INTO article_blocks (article_id, block_id, seq, kind, text)
+             VALUES ('a1', 'block_0001', 1, 'paragraph', '片段1'),
+                    ('a2', 'block_0001', 1, 'paragraph', '片段2')",
+        )
+        .expect("insert blocks");
+        let bad_status = exec(
+            &conn,
+            "INSERT INTO article_reading_states (article_id, status) VALUES ('a1', 'invalid')",
+        );
+        assert!(is_constraint_violation(&bad_status.unwrap_err()));
+        exec(
+            &conn,
+            "INSERT INTO article_reading_states (article_id) VALUES ('a1')",
+        )
+        .expect("insert default state");
+        let status: String = conn
+            .query_row(
+                "SELECT status FROM article_reading_states WHERE article_id = 'a1'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("read default status");
+        assert_eq!(status, "unread");
+
+        // 删除文章会级联删除 blocks 与 reading_states
+        exec(&conn, "DELETE FROM articles WHERE id = 'a1'").expect("delete a1");
+        let remaining_blocks: i64 = conn
+            .query_row("SELECT count(*) FROM article_blocks", [], |r| r.get(0))
+            .expect("count blocks");
+        assert_eq!(remaining_blocks, 1);
+    }
+
+    #[test]
+    fn migration_015_adds_analysis_feedback_and_tag_tables() {
+        let mut conn = Connection::open_in_memory().expect("open");
+        conn.pragma_update(None, "foreign_keys", "ON")
+            .expect("foreign keys");
+        all().to_version(&mut conn, 14).expect("apply v14");
+        exec(
+            &conn,
+            "INSERT INTO articles (id, title, source_url, content_hash, markdown)
+             VALUES ('a1', '文章', 'https://example.com/a', 'h1', '正文')",
+        )
+        .expect("insert article");
+        all().to_version(&mut conn, 15).expect("upgrade to v15");
+
+        exec(
+            &conn,
+            "INSERT INTO reading_feedback (article_id, rating, note) VALUES ('a1', 'useful', '赞')",
+        )
+        .expect("insert feedback");
+        let bad_rating = exec(
+            &conn,
+            "INSERT INTO reading_feedback (article_id, rating) VALUES ('a1', 'bad')",
+        );
+        assert!(is_constraint_violation(&bad_rating.unwrap_err()));
+        exec(
+            &conn,
+            "INSERT INTO article_classifications (article_id, category, tags_json, manual)
+             VALUES ('a1', 'architecture', '[\"Rust\"]', 1)",
+        )
+        .expect("insert classification");
+        exec(
+            &conn,
+            "INSERT INTO article_tags (article_id, tag) VALUES ('a1', 'Rust')",
+        )
+        .expect("insert tag");
+        exec(
+            &conn,
+            "INSERT INTO reading_preferences (id, goal) VALUES (1, '学习架构')",
+        )
+        .expect("insert prefs");
+        let dup_prefs = exec(&conn, "INSERT INTO reading_preferences (id) VALUES (2)");
+        assert!(is_constraint_violation(&dup_prefs.unwrap_err()));
+
+        exec(&conn, "DELETE FROM articles WHERE id = 'a1'").expect("delete article");
+        let tags_left: i64 = conn
+            .query_row("SELECT count(*) FROM article_tags", [], |r| r.get(0))
+            .expect("count tags");
+        assert_eq!(tags_left, 0);
+    }
+
+    #[test]
+    fn migration_016_adds_chat_memory_and_research_tables() {
+        let mut conn = Connection::open_in_memory().expect("open");
+        conn.pragma_update(None, "foreign_keys", "ON")
+            .expect("foreign keys");
+        all().to_version(&mut conn, 15).expect("apply v15");
+        exec(
+            &conn,
+            "INSERT INTO articles (id, title, source_url, content_hash, markdown)
+             VALUES ('a1', '文章', 'https://example.com/a', 'h1', '正文')",
+        )
+        .expect("insert article");
+        all().to_version(&mut conn, 16).expect("upgrade to v16");
+
+        exec(
+            &conn,
+            "INSERT INTO article_chat_turns (id, article_id, content_hash, question, markdown)
+             VALUES ('t1', 'a1', 'h1', '问', '答')",
+        )
+        .expect("insert turn");
+        exec(
+            &conn,
+            "INSERT INTO article_chat_memories (id, article_id, content_hash, source_turn_id, kind, content)
+             VALUES ('m1', 'a1', 'h1', 't1', 'correction', '纠正内容')",
+        )
+        .expect("insert memory");
+        let dup_mem = exec(
+            &conn,
+            "INSERT INTO article_chat_memories (id, article_id, content_hash, source_turn_id, kind, content)
+             VALUES ('m2', 'a1', 'h1', 't1', 'correction', '重复纠正')",
+        );
+        assert!(is_constraint_violation(&dup_mem.unwrap_err()));
+
+        exec(&conn, "DELETE FROM article_chat_turns WHERE id = 't1'").expect("del turn");
+        let mem_left: i64 = conn
+            .query_row("SELECT count(*) FROM article_chat_memories", [], |r| {
+                r.get(0)
+            })
+            .expect("count mem");
+        assert_eq!(mem_left, 0);
+    }
+
+    #[test]
+    fn migration_017_extends_kb_notes_and_adds_topics_practice_profile() {
+        let mut conn = Connection::open_in_memory().expect("open");
+        conn.pragma_update(None, "foreign_keys", "ON")
+            .expect("foreign keys");
+        all().to_version(&mut conn, 16).expect("apply v16");
+        exec(
+            &conn,
+            "INSERT INTO kb_notes (id, title, content_md) VALUES ('n1', '旧笔记', '原有内容')",
+        )
+        .expect("old note");
+        all().to_version(&mut conn, 17).expect("upgrade to v17");
+
+        let (kind, rev): (String, i64) = conn
+            .query_row(
+                "SELECT note_kind, revision FROM kb_notes WHERE id = 'n1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .expect("old note migrated");
+        assert_eq!(kind, "general");
+        assert_eq!(rev, 1);
+
+        exec(
+            &conn,
+            "INSERT INTO practice_runs (id, note_id, title, status) VALUES ('pr1', 'n1', '实验1', 'draft')",
+        )
+        .expect("practice run");
+        exec(
+            &conn,
+            "INSERT INTO reading_topics (id, title, goal) VALUES ('tp1', 'SQLite 深入', '掌握 WAL')",
+        )
+        .expect("topic");
+        exec(
+            &conn,
+            "INSERT INTO topic_notes (topic_id, note_id) VALUES ('tp1', 'n1')",
+        )
+        .expect("topic note");
+        exec(&conn, "DELETE FROM reading_topics WHERE id = 'tp1'").expect("delete topic");
+        let note_still_there: i64 = conn
+            .query_row("SELECT count(*) FROM kb_notes WHERE id = 'n1'", [], |r| {
+                r.get(0)
+            })
+            .expect("note kept");
+        assert_eq!(note_still_there, 1);
+    }
+
+    #[test]
+    fn migration_018_adds_insightlens_id_map() {
+        let mut conn = Connection::open_in_memory().expect("open");
+        all().to_version(&mut conn, 18).expect("apply v18");
+        exec(
+            &conn,
+            "INSERT INTO insightlens_id_map (entity_kind, source_id, target_id, source_hash)
+             VALUES ('article', 'il-1', 'at-1', 'h1')",
+        )
+        .expect("insert map");
+        let mapped: String = conn
+            .query_row(
+                "SELECT target_id FROM insightlens_id_map WHERE entity_kind = 'article' AND source_id = 'il-1'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("read map");
+        assert_eq!(mapped, "at-1");
+    }
+
+    #[test]
+    fn migration_019_adds_project_resume_variants_with_active_uniqueness_and_cascade() {
+        let mut conn = Connection::open_in_memory().expect("open");
+        conn.pragma_update(None, "foreign_keys", "ON")
+            .expect("enable foreign keys");
+        all().to_version(&mut conn, 19).expect("apply v19");
+        exec(
+            &conn,
+            "INSERT INTO projects (id, name) VALUES ('p1', '测试项目')",
+        )
+        .expect("project");
+        exec(
+            &conn,
+            "INSERT INTO project_resume_variants (id, project_id, label, target_role, content_md, is_active)
+             VALUES ('v1', 'p1', 'Agent Infra', 'Agent 基础设施', '内容1', 1)",
+        )
+        .expect("insert v1");
+        exec(
+            &conn,
+            "INSERT INTO project_resume_variants (id, project_id, label, target_role, content_md, is_active)
+             VALUES ('v2', 'p1', '后端通用', '后端工程师', '内容2', 0)",
+        )
+        .expect("insert v2 non-active");
+
+        // 同一项目不允许第二条主版本
+        let dup_active = exec(
+            &conn,
+            "INSERT INTO project_resume_variants (id, project_id, label, is_active)
+             VALUES ('v3', 'p1', '冲突版本', 1)",
+        );
+        assert!(is_constraint_violation(&dup_active.unwrap_err()));
+
+        // match_summary_json 必须是合法 JSON
+        let bad_json = exec(
+            &conn,
+            "INSERT INTO project_resume_variants (id, project_id, label, match_summary_json)
+             VALUES ('v4', 'p1', '坏JSON', 'not-json')",
+        );
+        assert!(is_constraint_violation(&bad_json.unwrap_err()));
+
+        // 删除项目级联清除全部简历版本
+        exec(&conn, "DELETE FROM projects WHERE id = 'p1'").expect("delete project");
+        let left: i64 = conn
+            .query_row("SELECT count(*) FROM project_resume_variants", [], |r| {
+                r.get(0)
+            })
+            .expect("count variants");
+        assert_eq!(left, 0);
     }
 
     #[test]

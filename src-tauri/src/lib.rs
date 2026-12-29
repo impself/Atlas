@@ -29,9 +29,14 @@ use crate::{
     services::{
         ai_service::AiService, asset_service::AssetService, backup_service::BackupService,
         decision_service::DecisionService, harvest_service::HarvestService,
-        interview_service::InterviewService, kb_service::KbService, link_service::LinkService,
-        pitfall_service::PitfallService, project_service::ProjectService,
-        prompt_service::PromptService, search_service::SearchService, skill_service::SkillService,
+        insightlens_import_service::InsightLensImportService, interview_service::InterviewService,
+        kb_service::KbService, link_service::LinkService, pitfall_service::PitfallService,
+        project_service::ProjectService, prompt_service::PromptService,
+        reading_ai_service::ReadingAiService, reading_learning_service::ReadingLearningService,
+        reading_links_service::ReadingLinksService,
+        reading_research_service::ReadingResearchService, reading_service::ReadingService,
+        resume_variant_service::ResumeVariantService, search_service::SearchService,
+        skill_service::SkillService, task_manager::TaskManager,
     },
 };
 
@@ -45,8 +50,16 @@ pub struct AppState {
     pub interviews: Arc<InterviewService>,
     pub kb: Arc<KbService>,
     pub prompts: Arc<PromptService>,
+    pub reading: Arc<ReadingService>,
+    pub reading_ai: Arc<ReadingAiService>,
+    pub reading_learning: Arc<ReadingLearningService>,
+    pub reading_links: Arc<ReadingLinksService>,
+    pub reading_research: Arc<ReadingResearchService>,
+    pub insightlens_import: Arc<InsightLensImportService>,
+    pub tasks: Arc<TaskManager>,
     pub links: Arc<LinkService>,
     pub ai: Arc<AiService>,
+    pub resume_variants: Arc<ResumeVariantService>,
     pub search: Arc<SearchService>,
     pub assets: Arc<AssetService>,
     pub backups: Arc<BackupService>,
@@ -68,8 +81,32 @@ impl AppState {
         let interviews = Arc::new(InterviewService::new(db.clone(), events.clone()));
         let kb = Arc::new(KbService::new(db.clone(), events.clone()));
         let prompts = Arc::new(PromptService::new(db.clone(), events.clone()));
+        let reading = Arc::new(ReadingService::new(db.clone(), events.clone()));
         let links = Arc::new(LinkService::new(db.clone(), events));
         let ai = Arc::new(AiService::new(data_dir, db.clone()));
+        let resume_variants = Arc::new(ResumeVariantService::new(db.clone()));
+        let tasks = Arc::new(TaskManager::default());
+        let reading_ai = Arc::new(ReadingAiService::new(
+            db.clone(),
+            Arc::clone(&ai),
+            Arc::clone(&reading),
+            Arc::clone(&tasks),
+        ));
+        let reading_learning = Arc::new(ReadingLearningService::new(
+            db.clone(),
+            Arc::clone(&ai),
+            Arc::clone(&reading_ai),
+            Arc::clone(&tasks),
+        ));
+        let reading_links = Arc::new(ReadingLinksService::new(db.clone()));
+        let insightlens_import = Arc::new(InsightLensImportService::new(db.clone()));
+        let reading_research = Arc::new(ReadingResearchService::new(
+            db.clone(),
+            Arc::clone(&ai),
+            Arc::clone(&reading),
+            Arc::clone(&reading_ai),
+            Arc::clone(&tasks),
+        ));
         let search = Arc::new(SearchService::new(db.clone()));
         search.ensure_populated()?;
         let assets = Arc::new(AssetService::new(db.clone()));
@@ -94,8 +131,16 @@ impl AppState {
             interviews,
             kb,
             prompts,
+            reading,
+            reading_ai,
+            reading_learning,
+            reading_links,
+            reading_research,
+            insightlens_import,
+            tasks,
             links,
             ai,
+            resume_variants,
             search,
             assets,
             backups,
@@ -122,6 +167,13 @@ fn ipc_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::project::list_project_cards,
             commands::project::update_project,
             commands::project::delete_project,
+            // Project Resume Variants
+            commands::resume::list_project_resume_variants,
+            commands::resume::save_project_resume_variant,
+            commands::resume::update_project_resume_variant,
+            commands::resume::set_active_project_resume_variant,
+            commands::resume::delete_project_resume_variant,
+            commands::resume::ai_generate_project_resume_variants,
             // Skills
             commands::skill::create_skill,
             commands::skill::list_skills,
@@ -189,6 +241,79 @@ fn ipc_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::prompt::duplicate_prompt,
             commands::prompt::delete_prompt,
             commands::prompt::import_prompt_vault_db,
+            // Reading Library (Stage D)
+            commands::reading::save_article_from_url,
+            commands::reading::list_articles,
+            commands::reading::get_article,
+            commands::reading::get_library_stats,
+            commands::reading::set_article_favorite,
+            commands::reading::set_article_reading_status,
+            commands::reading::get_article_delete_impact,
+            commands::reading::delete_article,
+            // Reading AI & Tasks (Stage E)
+            commands::reading_ai::list_reading_categories,
+            commands::reading_ai::list_reading_tasks,
+            commands::reading_ai::cancel_reading_task,
+            commands::reading_ai::start_article_import_task,
+            commands::reading_ai::get_reading_preferences,
+            commands::reading_ai::save_reading_preferences,
+            commands::reading_ai::get_reading_feedback,
+            commands::reading_ai::set_reading_feedback,
+            commands::reading_ai::clear_reading_feedback,
+            commands::reading_ai::list_article_analyses,
+            commands::reading_ai::start_article_analysis,
+            commands::reading_ai::get_article_classification,
+            commands::reading_ai::start_article_classification,
+            commands::reading_ai::set_article_category,
+            commands::reading_ai::get_tag_graph,
+            commands::reading_ai::upsert_tag_alias,
+            commands::reading_ai::delete_tag_alias,
+            commands::reading_ai::upsert_tag_relation,
+            commands::reading_ai::delete_tag_relation,
+            commands::reading_ai::generate_tag_merge_suggestions,
+            commands::reading_ai::confirm_tag_merge,
+            commands::reading_ai::reject_tag_merge,
+            // Reading Assistant & Research (Stage F)
+            commands::reading_research::list_article_chat_turns,
+            commands::reading_research::start_article_chat,
+            commands::reading_research::clear_article_chat,
+            commands::reading_research::list_article_chat_memories,
+            commands::reading_research::save_article_chat_memory,
+            commands::reading_research::update_article_chat_memory,
+            commands::reading_research::delete_article_chat_memory,
+            commands::reading_research::search_article_passages,
+            commands::reading_research::list_research_reports,
+            commands::reading_research::get_research_report,
+            commands::reading_research::start_reading_research,
+            // Reading Notes, Topics, Practice & Profile (Stage G)
+            commands::reading_learning::list_reading_notes,
+            commands::reading_learning::create_reading_note,
+            commands::reading_learning::update_reading_note,
+            commands::reading_learning::list_practice_runs,
+            commands::reading_learning::save_practice_run,
+            commands::reading_learning::delete_practice_run,
+            commands::reading_learning::list_reading_topics,
+            commands::reading_learning::get_reading_topic,
+            commands::reading_learning::save_reading_topic,
+            commands::reading_learning::add_article_to_topic,
+            commands::reading_learning::remove_article_from_topic,
+            commands::reading_learning::add_note_to_topic,
+            commands::reading_learning::remove_note_from_topic,
+            commands::reading_learning::delete_reading_topic,
+            commands::reading_learning::list_topic_reports,
+            commands::reading_learning::start_topic_qa,
+            commands::reading_learning::start_article_novelty,
+            commands::reading_learning::get_reader_profile_stats,
+            commands::reading_learning::list_reader_insights,
+            commands::reading_learning::start_reader_profile_insight,
+            // Cross-entity Links & InsightLens Import (Stage H)
+            commands::reading_h::link_reading_entity,
+            commands::reading_h::unlink_reading_entity,
+            commands::reading_h::list_reading_links_by_source,
+            commands::reading_h::list_reading_links_by_target,
+            commands::reading_h::get_skill_reading_links,
+            commands::reading_h::preview_insightlens_import,
+            commands::reading_h::run_insightlens_import,
             // Cross-entity Links (Stage C)
             commands::link::add_note_reference,
             commands::link::remove_note_reference,
@@ -251,11 +376,30 @@ pub fn run() -> tauri::Result<()> {
         })
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
-            app.manage(AppState::init(&data_dir)?);
+            let state = AppState::init(&data_dir)?;
+            let task_handle = app.handle().clone();
+            let stream_handle = app.handle().clone();
+            state.tasks.set_sinks(
+                Arc::new(move |snap| {
+                    let _ = task_handle.emit("reading-task-updated", snap);
+                }),
+                Arc::new(move |evt| {
+                    let _ = stream_handle.emit("reading-task-stream", evt);
+                }),
+            );
+            app.manage(state);
             setup_tray(app)?;
             Ok(())
         })
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())?
+        .run(|app, event| {
+            if let tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit = event
+                && let Some(state) = app.try_state::<AppState>()
+            {
+                state.tasks.cancel_all();
+            }
+        });
+    Ok(())
 }
 
 fn show_main_window(app: &AppHandle) {

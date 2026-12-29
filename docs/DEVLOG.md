@@ -377,3 +377,131 @@
   - 文案：`完整新建` 改 `新建项目`，占位符改 `项目名称，回车创建`，简介占位改 `这个项目是做什么的`，表头改 `最近更新`，技术栈分隔符改顿号，计数改 `踩坑 n · 决策 n · 收获 n`，删除 `暂无简介`。
 - **验证**：`pnpm typecheck`、`pnpm lint`、`pnpm build` 退出码均为 `0`；`impeccable detect` 对两个文件返回 `[]`；在浏览器中用模拟数据实测 1360×860 布局，下拉展开与勾选、空状态、新建弹窗、深色模式均正常。
 - **未验证**：真实桌面窗口未目视核对（桌面自动化与浏览器扩展当前不可用，改用浏览器加模拟数据）；构建体积含工作区既有未提交改动，无法单独归因本步。
+
+## 2026-12-28 — 界面打磨 UI.2：侧栏与壳层提示组件
+
+- **改动**：
+  - 新增 [tooltip.tsx](../src/components/ui/tooltip.tsx)：封装 `@animate-ui/react` 的 Radix Tooltip 原语，悬停或键盘聚焦时出现，零新增依赖；[main.tsx](../src/main.tsx) 挂全局 Provider，延迟 300ms。
+  - [layout.tsx](../src/app/layout.tsx)：折叠按钮、搜索按钮、导航项、设置入口和被截断的项目名改用提示组件，去掉 5 处原生 `title`；文字已经看得见时不提示。
+  - 提示触发器直接包在按钮或链接上：包一层没有尺寸的元素会让定位失效，函数式 `className` 会被 `asChild` 破坏，所以导航高亮改为按当前路径计算。
+  - 快捷键按平台显示：Windows 与 Linux 显示 `Ctrl K`、`Ctrl \`，macOS 显示 `⌘K`。
+  - 文案：`搜索 / 命令…` 改 `搜索`，`置顶 / 进行中` 改 `项目`，`数据备份与设置` 改 `设置`，`折叠 / 展开（Cmd/Ctrl + \）` 改 `折叠侧边栏` 与 `展开侧边栏`；保存失败提示条去掉记录编号和括号，改为 `有 n 处修改没有保存成功`，悬停看原因。
+- **验证**：`pnpm typecheck`、`pnpm lint`、`pnpm build` 退出码均为 `0`；`impeccable detect` 对三个文件返回 `[]`；浏览器内用模拟数据实测 10 个场景，提示内容与位置全部正确，未截断的项目名和展开状态的导航项不提示。
+- **未验证**：真实桌面窗口未目视核对；构建体积含其他未提交改动，无法单独归因；`layout.tsx` 同时含另一个会话新增的「阅读馆」导航项与任务抽屉，不属于本步。
+
+## 2026-12-28 — InsightLens 完整迁移（阶段 D–H）
+
+- **增量迁移（`014`–`018`，`LATEST_VERSION = 18`）**：
+  - [014_reading_library.sql](../src-tauri/src/db/migrations/014_reading_library.sql)：`articles`、`article_blocks`、`article_images`、`article_reading_states`。
+  - [015_reading_analysis_and_tags.sql](../src-tauri/src/db/migrations/015_reading_analysis_and_tags.sql)：`reading_preferences`、`reading_feedback`、`article_analyses`、`article_classifications`、`article_tags`、`tag_aliases`、`tag_relations`、`tag_merge_suggestions`。
+  - [016_reading_assistant_and_research.sql](../src-tauri/src/db/migrations/016_reading_assistant_and_research.sql)：`article_chat_turns`、`article_chat_memories`、`research_reports`。
+  - [017_reading_notes_topics_practice_profile.sql](../src-tauri/src/db/migrations/017_reading_notes_topics_practice_profile.sql)：向后兼容扩展 `kb_notes` 并新建 `practice_runs`、`reading_topics`、`topic_articles`、`topic_notes`、`topic_reports`、`reader_insights`。
+  - [018_reading_project_links_and_migration_map.sql](../src-tauri/src/db/migrations/018_reading_project_links_and_migration_map.sql)：`insightlens_id_map`（项目/文章/专题/技术/实践互联复用既有 `entity_links`）。
+  - 全部新表已同步注册进 `db/backup.rs` 的 `REQUIRED_TABLE_COLUMNS` 与 `exporter/archive.rs` 的 `export_full_json`；`asset_service.rs` 覆盖文章 Markdown 与 `article_images` 图片保护；`search_service.rs` 接入 `EntityType::Article` 与 `EntityType::Topic` 索引重建。
+- **零新增外部依赖**：复用 `Cargo.lock` 既有 `html5ever 0.40.1`、`markup5ever 0.40.0`、`url 2.5.9`、`base64 0.23.1`、`regex 1.13.2` 与 `ureq` + `std::sync::{Mutex, Condvar}`；原样复制 7 份 InsightLens 提示词至 `src-tauri/src/services/prompts/`。
+- **后端核心模块**：
+  - **阶段 D**：`article_importer/{network, html_dom, extract}.rs`（SSRF/公网/10 跳重定向、微信 `#js_content` 与图床白名单、通用网页提取、单帧 GIF 与像素校验、确定性指纹）、`reading_service.rs`（同版复用保状态、多版本隔离、删除影响预览与级联）、8 个异步命令。
+  - **阶段 E**：`reading_ai_client.rs`（SSE 4 MiB 流式解析、响应头/空闲超时独立、取消标志、错误脱敏、多模态 base64 图片分片）、`task_manager.rs`（`imports`/`analyses` 双信号量默认 2、互斥规则、120ms/4KiB 思考增量批发送、退出取消）、`reading_ai_service.rs`（阅读背景/反馈、阅读卡/深入分析、E7 共用引文校验、手动分类保留与标签别名/层级防环/合并归并）、`AppError::Cancelled`、22 个异步命令。
+  - **阶段 F**：`reading_research_service.rs`（单篇上下文预算 + 纠正排除旧回答、三类记忆上限 12 条/600 字、F5 本地全文检索每篇 6/合计 60、F6 全馆提问关键词扩展、F7 2–12 篇选文比较 96k 保底覆盖与覆盖校验）、11 个异步命令。
+  - **阶段 G**：`reading_learning_service.rs`（阅读笔记扩展含乐观锁/类型锁/来源快照、实践验证四状态与通过人工确认、学习专题与移除文章联动解绑笔记、专题问答版本复核、新增阅读价值最多 4 篇对照与双向引文、个人画像统计与排除笔记正文的画像建议）、20 个异步命令。
+  - **阶段 H**：`reading_links_service.rs`（复用 `entity_links` 维护项目↔文章/专题、文章↔技术及 `skill_service::merge` 自动去重、实践↔踩坑/决策）、`insightlens_import_service.rs`（只读打开源库、兼容 v0/v8/v9、v8→v9 回填、base64 图片落盘去重与失败清理、单事务全表导入与 `insightlens_id_map` 幂等重导、源库 SHA-256 零修改）、7 个异步命令。
+- **前端界面**：新增 `reading`（首页、只读离线阅读器含三档字号/专注模式/版本切换/引文高亮定位/返回报告、标签整理弹窗、阅读分析侧栏、项目技术关联卡片、阅读笔记页）、`assistant`（单篇多轮问答、圈选引用、记忆管理、用量展示、停止生成）、`research`（仅搜原文/全馆提问/选文比较/研究历史）、`topics`（学习专题/关联管理/专题问答/新增价值）、`practice`（四状态验证记录抽屉）、`profile`（画像统计/主题分布/学习建议与一键采纳）、`components/tasks/task-drawer.tsx`（右下角任务抽屉与实时思考流）、`settings`（`ReadingSettingsCard` 与 `InsightLensImportCard`）；同步扩展 `labels.ts`、`command-palette.tsx`、`router.tsx`、`layout.tsx`、`query-keys.ts`。
+- **尚未在本次自动环境完成的实机验收项（如实标注）**：
+  - 真实外网微信公众号/技术博客在线抓取与断网桌面重启人工目视核验；
+  - 已授权真实大模型端点的流式阅读卡、图文分析、问答、全馆研究、专题问答与画像生成实测；
+  - 使用用户本机真实 `insightlens.db` 历史库在桌面 GUI 界面内的两轮导入与人工逐项对照验收。
+
+## 2026-12-28 — 界面打磨 UI.4a：踩坑抽屉与全局踩坑库文案
+
+- **改动**：
+  - [pitfall-drawer.tsx](../src/features/pitfalls/pitfall-drawer.tsx)：去掉排查过程、根因分析、解决方案、验证结果 4 处折叠态小字括号提示；标签 `参考链接 / 代码锚点（Commit / PR / Issue）` 改 `参考链接`，占位符改 `贴 Commit、PR 或 Issue 链接`；`1. 现象与报错（支持直接粘贴截图）` 改 `1. 现象与报错`；`已整理为知识笔记（保留来源）` 改 `已整理为知识笔记`；笔记所在目录去掉外层括号；删除确认去掉「全文索引」说法；整理为笔记的说明去掉「同一事务内」「来源关系」，改成结果描述。
+  - [global-pitfalls-page.tsx](../src/features/pitfalls/global-pitfalls-page.tsx)：筛选项 `无归属（独立排错）` 与列表里的 `独立排错` 统一为 `不属于任何项目`；占位符 `极速记一条排错记录，回车即建…` 改 `记一条排错记录，回车新建…`。
+- **验证**：`pnpm typecheck` 退出码 `0`；`pnpm exec eslint src` 退出码 `0`；`impeccable detect` 对两个文件返回 `[]`。
+- **未验证**：仓库级 `pnpm lint` 当前失败，原因是另一个会话留下的 `.atlas-dh-review.local` 目录被 ESLint 扫描（该目录已被 `.gitignore` 忽略），与本步无关；本步只改文字，未在浏览器与真实桌面窗口中复测；两个文件里的原生下拉与原生 `title` 属于 UI.3 与后续步骤，未动。
+
+## 2026-12-28 — 独立验收报告（D–H REVIEW.md）阻断项与界面缺口修复
+
+- **P0 / P1 阻断项修复**：
+  1. [reading_service.rs](../src-tauri/src/services/reading_service.rs)：`list_articles` 两处 SQL 修正为 `reading_verdict` / `an.reading_verdict`；新增 `load_import_limits()` 从 `reading_preferences` 读取字符/图片/超时限额并透传给 `import_from_url_with_cancel`；`delete_article` 删除前将 `kb_notes.source_article_id` 置 `NULL` 并保留标题/链接/摘录快照。
+  2. [query-client.ts](../src/app/query-client.ts)：为 `queries` 与 `mutations` 设置 `networkMode: "always"`，修复离线模式下本地 SQLite IPC 误报「未找到这篇文章」。
+  3. [extract.rs](../src-tauri/src/services/article_importer/extract.rs) / [reading_ai_service.rs](../src-tauri/src/services/reading_ai_service.rs) / [task_manager.rs](../src-tauri/src/services/task_manager.rs)：`save_from_url_with_cancel` 在抓取前、抓取后、每张图片下载前及落盘前检查取消标志；`TaskManager::finish` 优先判断取消标志（即使 `work` 返回 `Ok(())` 也保持 `Cancelled`），并移除冗余的 `Err(AppError::Cancelled(_))` 分支。
+  4. [asset_service.rs](../src-tauri/src/services/asset_service.rs) / [insightlens_import_service.rs](../src-tauri/src/services/insightlens_import_service.rs)：`save_image_checked` 返回 `(rel_path, mime, created_new)`，迁移回滚仅清理本次新建文件不误删共享图片；迁移器转换 `insightlens-image:<id>` 引用、兼容 `imagesAnalyzed`、映射问答 `analysisId` 与 Atlas 当前 `content_hash`、`remap_references` 剥离源库多余字段严格输出四字段 `SourceReference`、`research_reports.article_ids_json` 从引文去重提取、专题快照保留 `topic.revision` 与 `priors`/`usedNoteIds`；`import_favorites_and_states` 不再覆盖用户已改回的未读状态并正确计入复用；`lookup_map` 校验目标行存在性，清除悬空映射避免删文章后重导触发 FK 错误。
+- **业务规则与界面入口补齐**：
+  - [reading_learning_service.rs](../src-tauri/src/services/reading_learning_service.rs)：`create_reading_note` 校验 `source_excerpt` 必须为所选 `source_block_id` 的去空白连续子串；专题增删文章/笔记均递增 `revision`；`load_topic_qa_context` 改为按问题与目标相关度打分并轮询各篇文章保底选取。
+  - 前端补齐：[reading-home-page.tsx](../src/features/reading/reading-home-page.tsx)「后台导入」入口、[article-reader-page.tsx](../src/features/reading/article-reader-page.tsx) 窄屏抽屉化与工具栏「记阅读笔记」、[article-chat-panel.tsx](../src/features/assistant/article-chat-panel.tsx) 每轮回答「转存笔记」、[reading-notes-page.tsx](../src/features/reading/reading-notes-page.tsx) 原文已删除纯文本展示、新建 [project-learning-panel.tsx](../src/features/projects/project-learning-panel.tsx) 并挂载到 [project-hub-page.tsx](../src/features/projects/project-hub-page.tsx)、[article-links-section.tsx](../src/features/reading/article-links-section.tsx)「加入学习专题」、[topics-page.tsx](../src/features/topics/topics-page.tsx)「关联项目」、[practice-runs-panel.tsx](../src/features/practice/practice-runs-panel.tsx)「关联项目踩坑 / 架构决策」。
+- **验证**：`pnpm exec eslint src vite.config.ts`（0 错 0 警）、`pnpm build`（`tsc --noEmit && vite build`，4660 modules）、`pnpm check:rust`（`cargo fmt --check`、`clippy --all-targets -- -D warnings`、`cargo test` **107 passed; 0 failed; 1 ignored** + `trigram_probe` **1 passed**），其中 `real_insightlens_db_copy_imports_all_images_refs_and_links_when_present` 对真实 `insightlens.db` 副本实测 0 残留 `insightlens-image:`、图片数 57、问答关联 2、指纹一致 2、问答引文 5、研究引文 9、专题版本 2 与专题引文 12、副本 SHA-256 零变化；新增单测覆盖 `verdict` 筛选与删文章置空笔记来源、摘录不匹配拒绝与专题版本递增、任务运行中取消强制保持 `Cancelled`。
+- **未验证（诚实留待人工/环境具备后复验）**：仓库级 `eslint .` 受 `.atlas-dh-review.local/source/` 外部副本影响（未改 `eslint.config.js`）；未用具备可靠结构化输出与多模态能力的大模型（非本机 `qwen3:0.6b`）重跑全部 AI 业务流程；未重新执行 `pnpm build:app` 桌面打包与 GUI 断网重启/安装测试；`PLAN.md` 对应 `D/E/F/G/H8` 保持 `[ ]`。
+
+## 2026-12-28 — 真实模型端到端复验（GLM Coding Plan · `glm-5.3-flash`）
+
+- **安全准备**：[.gitignore](../.gitignore) 补充 `.env` / `.env.*`（保留 `!.env.example`）；新增纯占位符模板 [.env.example](../.env.example)；新建默认 `#[ignore]` 的隔离临时库验收测试 [verify_real_ai_e2e.rs](../src-tauri/tests/verify_real_ai_e2e.rs)（零打印密钥、结束自动销毁临时目录）。
+- **实测结果（`https://open.bigmodel.cn/api/coding/paas/v4` · `glm-5.3-flash`，12/12 通过，0 失败，总耗时 467.33 s）**：
+  - 前置：真实 `insightlens.db` 只读副本导入 8 篇文章、转化 74 张图片（0 失败），副本 SHA-256 零变化；
+  - `0. 连通性测试` 2.9 s（回复 `"连接正常"`）；
+  - `1. 文字阅读卡` 31.8 s（`Read`，3 条引文，270 字）；
+  - `2. 图文阅读卡（含真实历史图片）` 52.6 s（`Skim`，`images_analyzed=2`，3 条引文，307 字）；
+  - `3. 深入分析` 54.8 s（`Read`，4 条引文，1,488 字）；
+  - `4. 自动分类` 4.5 s（`data`，5 个标签）；
+  - `5. 阅读助手首轮提问 + 转存笔记` 16.0 s（3 条引文，458 字，笔记落库成功）；
+  - `6. 纠正记忆 + 第 2 轮连续追问` 10.8 s（3 条引文，`used_correction_memory=true`；核查 [reading_research_service.rs](../src-tauri/src/services/reading_research_service.rs#L1081-L1086) 已按 `omitted=true` 清空被纠正旧回答正文）；
+  - `7. 全馆研究` 52.3 s（`matches=10`，`sources=10`，7 条引文，1,073 字）；
+  - `8. 多篇文章比较（2 篇）` 72.6 s（`sources=8`，8 条引文，1,061 字）；
+  - `9. 专题问答` 70.1 s（`snap_rev=1`，8 条引文，1,862 字）；
+  - `10. 新增阅读价值判断` 69.6 s（`findings=6`，`priors=1`，1,667 字）；
+  - `11. 个人画像建议` 26.5 s（`interests=6`，668 字）。
+- **结论与剩余待验**：零放宽领域层 `#[serde(deny_unknown_fields)]` 与 E7 引文子串校验，真实多模态模型一次性 12/12 全过，确认此前 `qwen3:0.6b` 失败源于小参数模型输出不合规。仍待执行：重新打包 `pnpm build:app` 并做桌面 GUI 目视复验（离线重启、960px 窄窗、新增关联入口、Windows 安装包测试）；`PLAN.md` 中相关 GUI 验收项仍保持 `[ ]`。
+
+## 2026-12-28 — 正式打包（`pnpm build:app`）与隔离 WebView2 桌面端 11/11 复验
+
+- **正式构建产物**：`pnpm build:app` 退出码 `0`（`vite build` 4660 modules，release 编译 + 打包 11m28s）：
+  - `src-tauri/target/release/atlas.exe`（SHA-256：`2484A9FB11758DE04A3AD634C605B7077806FD85C04A6924920D0ED9788098EB`）
+  - `src-tauri/target/release/bundle/msi/Atlas_0.1.0_x64_en-US.msi`（14.09 MiB）
+  - `src-tauri/target/release/bundle/nsis/Atlas_0.1.0_x64-setup.exe`（10.09 MiB）
+- **隔离 GUI 复验（`com.atlas.dhverify2` + CDP 端口 `9442` + 只读 `insightlens.db` 副本，完成后正式版 `atlas.exe` SHA-256 精确还原）**：
+  - Phase 1（1–10 项全通过，Console Error 0）：空库阅读馆无 SQL 错且含「后台导入」；两轮导入复用 8 篇 / 转化 74 图 / 0 失败；列表查询 8 篇与 `verdict=read` 筛选 6 篇正常；改回未读后重导保留 `unread`；**7 篇带图文章全部 74/74 真实图片加载成功**（48/48、9/9、5/5、4/4、3/3、3/3、2/2，0 空 `src` 业务图、0 坏图，说明先前诊断的 9 个空 `src` 为 ProseMirror 内部 `.ProseMirror-separator` 占位符）；960px 窄屏抽屉可展开「生成阅读卡 / 助手 / 记阅读笔记 / 加入学习专题」；26 条引文（问答 5、研究 9、专题 12）全部读取且「转存笔记」按钮可见；项目学习面板、专题「关联项目」、实践弹窗「关联项目踩坑 / 架构决策」全部渲染可见；通过真实 UI「删除文章」按钮删除后，笔记页正确显示「原文已删除」且重导恢复 1 篇零外键错误；SQLite `integrity_check = ok`、`fkCount = 0`、`missingImgs = 0`、`unmapped = 0`。
+  - Phase 2（真正重启进程 + CDP 离线模式，Console Error 0）：未缓存文章《从碰运气到体系化——如何让 LLM 尽可能找全漏洞？》正常加载标题与正文，未误报「未找到这篇文章」。
+  - 源库 `InsightLens\data\insightlens.db` 测试前后 SHA-256 完全一致：`8E58F1E46183FC9D5EE36BABD85EC29388C28BF141D736523AADDE036E237280`。
+- **仍未覆盖项（如实标注）**：MSI / NSIS 安装包实际安装与卸载测试、真实外网微信/文档站新一轮抓取（上一轮已测，本轮未重复联网抓取）、全量 `eslint .`（仍受外部留存目录 `.atlas-dh-review.local/source/` 干扰）、macOS / Linux。
+
+## 2026-12-28 — Step B.1：多版本简历描述增量迁移 `019`
+
+- **完成事项**：
+  1. 新增不可变迁移 [019_project_resume_variants.sql](../src-tauri/src/db/migrations/019_project_resume_variants.sql)（`LATEST_VERSION = 19`）：保存 `id` (UUIDv7)、`project_id` (`ON DELETE CASCADE`)、`label`、`target_role`、`jd_text`、`focus_angle`、`content_md`、`match_summary_json` (`CHECK json_valid`)、`is_active`（部分唯一索引 `WHERE is_active = 1` 保证同项目至多一条主版本）、`created_at`、`updated_at`。
+  2. 同步登记至 [migrations.rs](../src-tauri/src/db/migrations.rs)、[backup.rs](../src-tauri/src/db/backup.rs)（`REQUIRED_TABLE_COLUMNS`）与 [archive.rs](../src-tauri/src/exporter/archive.rs)（`export_full_json`）。
+  3. 新增 `migration_019_adds_project_resume_variants_with_active_uniqueness_and_cascade` 单测验证部分唯一索引冲突拦截、非法 JSON 拦截与删项目级联清除。
+- **下一步**：Step B.2 实现领域模型、多版本 CRUD（设主版本同步镜像 `projects.resume_md`）及全量素材聚合 JD 定制 STAR 生成服务，并立即用真实 `Yuanjian` 项目 + Agent Infra JD + `glm-5.3-flash` 输出多版本效果预览。
+
+## 2026-12-28 — Step B.2：多版本简历服务与 `Yuanjian` 真实 JD 生成实测
+
+- **完成事项**：
+  1. 新增 [resume.rs](../src-tauri/src/domain/resume.rs)（`ResumeStyle`、`ResumeSourceCounts`、`ResumeMatchSummary`、`ProjectResumeVariant`、`Save/Update/Generate*` 类型）与 [resume_variant_service.rs](../src-tauri/src/services/resume_variant_service.rs)（`list` / `create` / `update` / `set_active` / `delete` / `generate_variants`）。
+  2. 复用 [ai_service.rs](../src-tauri/src/services/ai_service.rs)（仅放宽 `call_chat_json_with_system`、`read_safe_doc`、`truncate_chars` 为 `pub(crate)`）；`generate_variants` 聚合项目档案 + 技术栈 + ADR + 踩坑 + 亮点 + 可选本地仓库文档，严格按大厂 STAR 版式输出 3 套差异化版本 + JD 匹配关键词/缺口/待补指标。
+  3. 切换/新建/编辑/删除主版本均在同一写事务内处理 `idx_project_resume_variants_active` 唯一性并同步镜像 `projects.resume_md`。
+  4. 新增默认 `#[ignore]` 预览测试 [preview_yuanjian_resume.rs](../src-tauri/tests/preview_yuanjian_resume.rs)，拷贝正式库副本只读跑通真实 `Yuanjian` + 「大模型 Agent 基础设施」JD + `glm-5.3-flash`（45,912 字符上下文，104.63 s 一次产出 3 版高质量结果）。
+- **验证**：`pnpm check:rust` 退出码 `0`（`atlas_lib` **111 passed; 0 failed; 1 ignored**，`trigram_probe` **1 passed**）；`preview_yuanjian_resume` 退出码 `0`。
+- **已知小瑕疵（待 Step B.3 顺带修正）**：Windows 大小写不敏感文件系统导致 `["PRD.md", "prd.md"]` 重复读取一次，需按 canonical 文件名或内容哈希去重。
+- **STAR 改版迭代（同步完成）**：
+  - 按用户反馈重构为强 STAR 结构化输出（`ResumeStarBullet { title, situation_task, action, result, rendered_bullet }` + Rust 侧统一拼装 `content_md`），禁用内部代码标识符与自测数字凑数，3 版本重定位为 `jd_aligned` / `architecture_depth` / `one_page_elite`；
+  - 改用 `reading_ai_client::complete_stream_json`（并按 `ureq 3.x` `timeout_recv_body` 总时长语义配置 240–300s `body_timeout`），压缩高信噪比上下文至 28K 且按 `canonicalize` 修复 Windows `PRD.md`/`prd.md` 重复读取；
+  - 实测 `preview_yuanjian_resume` 耗时 **84.33 s** 一次通过，补 `normalize_variant_draft` 单测。
+
+## 2026-12-29 — Step B.3：暴露多版本简历 Tauri Commands 与刷新 `bindings.ts`
+
+- **完成事项**：
+  1. 新增 [commands/resume.rs](../src-tauri/src/commands/resume.rs)，暴露 6 个异步命令（`list/save/update/set_active/delete_project_resume_variant` 与 `ai_generate_project_resume_variants`），全部走 `run_blocking` 脱离 UI 主线程。
+  2. 在 [commands/mod.rs](../src-tauri/src/commands/mod.rs) 与 [lib.rs](../src-tauri/src/lib.rs) 挂载 `AppState::resume_variants` 并注册进 `collect_commands!`，通过 `cargo test` 的 `export_bindings` 自动刷新 [src/bindings.ts](../src/bindings.ts)。
+- **下一步**：Step B.4 落地前端「简历项目描述」多版本标签切换条与「按 JD 生成」弹窗。
+
+## 2026-12-28 — A0.1a：关闭窗口与退出时保存最后一次输入
+
+- [关闭处理](../src/app/close-guard.ts) 每轮调用 `flushAllDirty()`，让编辑器立即提交 Markdown，再读取待保存列表。[hasPendingEdits](../src/stores/dirty.ts) 在写入完成后同步检查编辑器，等待期间新增的文字会进入下一轮保存。
+- Windows 隔离实例 `com.atlas.quitcheck29`，通过 WebView2 输入项目正文并触发 Tauri 事件，按项目编号直接读取 SQLite 的 `projects.overview_md`。5 项通过：输入后约 9 毫秒退出、约 266 毫秒退出、退出过程中追加「并继续补充」、空白项目退出、输入后约 8 毫秒触发关闭窗口。关闭窗口场景在触发退出前已读回完整正文。
+- `pnpm typecheck`、`pnpm lint`、`pnpm build --outDir .close-check.local/dist` 均返回 0。当前没有前端单测脚本。本次验证使用 Windows 调试程序，直接触发关闭与退出事件，未操作系统托盘菜单。
+
+## 2026-12-28 — UI.2a：按访问路径加载页面
+
+- [router.tsx](../src/app/router.tsx) 直接加载应用布局和项目列表。其余 13 条路由通过 `lazy.Component` 按需加载 12 个页面模块，两条专题路径共用同一个模块。
+- Windows 隔离实例 `com.atlas.quitcheck29` 使用同一份 SQLite 数据、WebView2 和 Vite 本地预览服务，禁用 HTTP 缓存。两份生产构建各启动 3 次，每次另测 7 次重新加载，耗时取中位数。计时从页面开始加载到首张项目卡片出现在 DOM，不含桌面进程初始化。
+- 首页实际请求的 JavaScript 合计从 1,972,243 字节降至 874,027 字节，减少 55.7%。首次加载从 296.4 ms 降至 202.7 ms，重新加载从 129.1 ms 降至 88.2 ms。首次点击项目到编辑器出现从 84.4 ms 增至 131.8 ms。
+- 每轮均验证项目编辑器、侧栏页面地址与标题、返回首页后的项目卡片。文章详情和专题详情的直接访问未单独验证。
+- `pnpm typecheck`、`pnpm lint`、`pnpm build --outDir .startup-check.local/after` 均返回 0。Vite 仍提示部分 JavaScript 文件超过 500 kB。未重新打包桌面安装程序。

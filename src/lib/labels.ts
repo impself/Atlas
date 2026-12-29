@@ -71,6 +71,8 @@ export const ENTITY_TYPE_LABELS: Record<EntityType, string> = {
   interview_question: "面试题",
   note: "知识笔记",
   prompt: "提示词",
+  article: "文章",
+  topic: "学习专题",
 };
 
 export const MASTERY_STATUS_LABELS: Record<MasteryStatus, string> = {

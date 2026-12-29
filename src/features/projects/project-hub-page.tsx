@@ -31,6 +31,7 @@ import { SELECT_CLASS } from "@/lib/labels";
 import { useDirtyStore } from "@/stores/dirty";
 import { useDeleteProject, useProjectDetail, useUpdateProject } from "./api";
 import { ExportDialog } from "./export-dialog";
+import { ProjectLearningPanel } from "./project-learning-panel";
 import { PROJECT_KIND_LABELS, PROJECT_STATUS_LABELS } from "./project-labels";
 import { SkillBar } from "./skill-bar";
 
@@ -450,6 +451,8 @@ export function ProjectHubPage() {
               compact
             />
           </section>
+
+          <ProjectLearningPanel projectId={projectId} />
 
           <LinkedNotesPanel
             sourceType="project"

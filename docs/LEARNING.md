@@ -755,3 +755,42 @@ SQLite 的 `ORDER BY` 在 `LIMIT` 之前执行。准确标题和更新时间参�
 - **Unicode 小写变长与摘要切片**：`'İ'.to_lowercase()` 会产出 2 个字符（`'i'` + `'\u{0307}'`）。在 `lower_compact` 中算出的字符偏移直接切原文本可能越界 panic；构建 `byte_to_orig_char` 映射表可从根源消除这类越界。
 - **Tauri v2 Raw Binary IPC**：`save_image_asset_raw` 通过 `tauri::ipc::Request<'_>` 直接接收 `InvokeBody::Raw` 二进制流（扩展名放在请求头 `x-ext-hint`），避免大截图转成 JSON 数字数组导致的 ~3.5× 膨胀与序列化卡顿；在 `lib.rs` 中配合显式函数指针签名 `fn(tauri::ipc::Invoke<tauri::Wry>) -> bool` 即可与 `tauri-specta` 生成的处理器无侵入并存。
 - **托盘退出的「存活 ACK」而非盲目强杀**：`atlas://request-quit` 发出后 3 秒内若渲染进程未回传 `ack_quit_request`（说明页面真卡死），才执行 `app.exit(0)`；只要已回传 ACK，即使正在弹窗等待用户处理保存失败，也绝不强杀丢数据。
+
+### 6.18 ⭐ 零 `unsafe` Arena DOM、SSE 流式取消、双信号量与只读历史库导入 — 阶段 D–H
+
+对应代码：`src-tauri/src/services/article_importer/html_dom.rs`、`src-tauri/src/services/reading_ai_client.rs`、`src-tauri/src/services/task_manager.rs`、`src-tauri/src/domain/reading_ai.rs`、`src-tauri/src/services/insightlens_import_service.rs`
+
+- **`TreeSink` 零 `unsafe` 静态标签表**：`html5ever` 的 `TreeSink::elem_name` 要求返回借用生命周期为 `'a` 的 `ExpandedName<'a>`，不能指向函数内部临时值。通过 `macro_rules! static_match!` 为 ~70 个标准 HTML5 标签各生成 `static LazyLock<LocalName>`，实现零 `unsafe`、零泄漏且初始化后无锁的只读引用返回。
+- **独立超时与协作取消的 SSE 流解析**：`build_streaming_agent` 使用 `ureq` 的 `timeout_recv_response`（等响应头）与 `timeout_recv_body`（空闲读超时）分离限时并禁用自动重定向（`max_redirects(0)`），在逐行解析 SSE 时每次读块前检查 `Arc<AtomicBool>` 取消标志，限制单事件与累计响应体 4 MiB，并用 `sanitize_error_text` 掩码隐藏 API Key。
+- **双信号量与 `Drop` 自动归还许可**：`TaskManager` 用 `Mutex<InnerState> + Condvar` 维护 `imports` 与 `analyses` 两条独立并发配额（默认各 2，范围 1–16），获取许可返回 `PermitGuard`；无论任务成功、失败还是早退，离开作用域时 `Drop` 必然释放并发计数并唤醒等待线程，彻底杜绝配额泄漏。
+- **严格反序列化防模型幻觉字段**：为 `RawAnalysisOutput`、`EvidenceItem`、`SourceReference`、`NoveltyFinding` 等加上 `#[serde(deny_unknown_fields)]`，并在落盘前统一调用 `validate_evidence_items` / `validate_source_references` 检查 `(articleId, blockId)` 与去空白连续子串匹配，确保无效 JSON 与编造引文绝不入库。
+- **只读历史库导入与原子回滚**：打开外部 `insightlens.db` 强制使用 `OpenFlags::SQLITE_OPEN_READ_ONLY` + `PRAGMA query_only = ON`，严禁触发源库迁移；目标库在单个事务内按引用顺序写入 21 张业务表并维护 `insightlens_id_map` 保证幂等重导；一旦事务失败，立即清理本次新建的图片文件，保留双方原有数据和共享图片。
+
+### 6.19 ⭐ 迁移契约清洗、协作取消防竞态与「只清新建」资源保护 — 阶段 D–H 验收修复
+
+对应代码：`src-tauri/src/services/task_manager.rs`、`src-tauri/src/services/insightlens_import_service.rs`、`src-tauri/src/services/asset_service.rs`
+
+- **协作取消的终态一致性（避免 TOCTOU 竞态）**：在 [task_manager.rs](../src-tauri/src/services/task_manager.rs#L416-L437) 中，即使后台线程在收到 `cancel()` 的瞬间恰好完成并返回 `Ok(())`，`finish()` 仍先读取 `entry.cancel.load(Ordering::Relaxed)` 再决定终态，保证用户点取消后不会“先返回 true、最后却显示 completed”。TypeScript 对照：相当于在 `Promise` settle 前二次核对 `AbortSignal.aborted`。
+- **边界清洗 vs 放宽校验**：[insightlens_import_service.rs](../src-tauri/src/services/insightlens_import_service.rs#L1649-L1688) 中的 `remap_references` 只在**历史库迁移边界**把旧版 8 字段 JSON 剥离为 Atlas 四字段 `SourceReference`，绝不为了迁就旧数据或小模型去移除领域层的 `#[serde(deny_unknown_fields)]`——核心不变量始终收紧，兼容逻辑只写在适配器入口。
+- **「谁创建谁清理」的三元组返回值**：`AssetService::save_image_checked` 返回 `(rel_path, mime, created_new)`（只有真正新建磁盘文件时为 `true`），事务失败回滚只删除 `created_new == true` 的路径，防止内容寻址去重场景下回滚误删其他文章正在引用的共享图片。
+- **按值传参 vs 借用传参（`E0308`）**：`list_articles(&self, filter: ArticleFilter)` 消费所有权，调用处直接传 `ArticleFilter::default()`；如果传 `&ArticleFilter::default()` 会报 `expected ArticleFilter, found &ArticleFilter`。只在确实不想移交所有权时给函数签名加 `&`。
+
+### 6.20 ⭐ 部分唯一索引（Partial Unique Index）— Step B.1
+
+对应代码：`src-tauri/src/db/migrations/019_project_resume_variants.sql`
+
+- **`WHERE is_active = 1` 把业务不变量下沉给数据库**：同一个项目可以有多条 `is_active = 0` 的备选简历版本，但最多只能有 1 条 `is_active = 1` 的主版本。普通 `UNIQUE(project_id, is_active)` 会错误地连 `is_active = 0` 也限制成只能 1 条；加上 `WHERE is_active = 1` 后，SQLite 只对主版本强制唯一性，从存储根源杜绝并发切换导致“出现两个主版本”。
+- **服务层切换主版本时的事务顺序**：后续 Step B.2 在同一个写事务里必须先将该项目旧主版本置为 `0`，再把目标版本置为 `1` 并同步镜像 `projects.resume_md`，避免触发唯一约束冲突。
+
+### 6.21 ⭐ 主版本镜像一致性与跨服务按值传参 — Step B.2
+
+对应代码：`src-tauri/src/services/resume_variant_service.rs`
+
+- **单一写入事务维护跨表不变量**：`create`、`update`、`set_active`、`delete` 都在 `TransactionBehavior::Immediate` 内同时更新 `project_resume_variants` 和镜像列 `projects.resume_md`；删除主版本时自动提升 `updated_at DESC, id ASC` 的下一条记录为主版本（无剩余记录则清空镜像），消除双表状态漂移。
+- **跨层复用避免重复造轮子**：直接给 [ai_service.rs](../src-tauri/src/services/ai_service.rs#L377-L389) 放宽 `pub(crate) fn call_chat_json_with_system`，保留既有的 NativeTLS、2 MiB 响应体上限、HTTP 状态码映射与围栏剥离逻辑，零新增 HTTP 代码。
+
+### 6.22 ⭐ `Arc::clone` 跨 `spawn_blocking` 边界传递服务句柄 — Step B.3
+
+对应代码：`src-tauri/src/commands/resume.rs`
+
+- **为什么每个 Command 都要 `Arc::clone(&state.xxx)`**：Tauri 传进来的 `state: State<'_, AppState>` 只是一次请求生命周期内的借用引用，而 `run_blocking(move || ...)` 会把闭包发送到独立阻塞线程池执行，编译器要求闭包必须满足 `'static`（不借用栈上短命引用）。`Arc::clone` 只把原子引用计数 +1（零数据拷贝），把所有权安全移进后台线程，类似 TypeScript 传对象引用但由编译期杜绝悬垂指针。

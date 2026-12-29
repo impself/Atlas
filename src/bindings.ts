@@ -14,6 +14,12 @@ export const commands = {
 	listProjectCards: (filter: ProjectFilter, options?: InvokeOptions) => typedError<ProjectCard[], AppError>(__TAURI_INVOKE("list_project_cards", { filter }, options)),
 	updateProject: (id: string, input: UpdateProjectInput, options?: InvokeOptions) => typedError<Project, AppError>(__TAURI_INVOKE("update_project", { id, input }, options)),
 	deleteProject: (id: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("delete_project", { id }, options)),
+	listProjectResumeVariants: (projectId: string, options?: InvokeOptions) => typedError<ProjectResumeVariant[], AppError>(__TAURI_INVOKE("list_project_resume_variants", { projectId }, options)),
+	saveProjectResumeVariant: (input: SaveResumeVariantInput, options?: InvokeOptions) => typedError<ProjectResumeVariant, AppError>(__TAURI_INVOKE("save_project_resume_variant", { input }, options)),
+	updateProjectResumeVariant: (id: string, input: UpdateResumeVariantInput, options?: InvokeOptions) => typedError<ProjectResumeVariant, AppError>(__TAURI_INVOKE("update_project_resume_variant", { id, input }, options)),
+	setActiveProjectResumeVariant: (id: string, options?: InvokeOptions) => typedError<ProjectResumeVariant, AppError>(__TAURI_INVOKE("set_active_project_resume_variant", { id }, options)),
+	deleteProjectResumeVariant: (id: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("delete_project_resume_variant", { id }, options)),
+	aiGenerateProjectResumeVariants: (input: GenerateResumeVariantsInput, options?: InvokeOptions) => typedError<GenerateResumeVariantsResult, AppError>(__TAURI_INVOKE("ai_generate_project_resume_variants", { input }, options)),
 	createSkill: (input: CreateSkillInput, options?: InvokeOptions) => typedError<Skill, AppError>(__TAURI_INVOKE("create_skill", { input }, options)),
 	listSkills: (options?: InvokeOptions) => typedError<SkillSummary[], AppError>(__TAURI_INVOKE("list_skills", undefined, options)),
 	searchSkills: (query: string, options?: InvokeOptions) => typedError<Skill[], AppError>(__TAURI_INVOKE("search_skills", { query }, options)),
@@ -74,6 +80,74 @@ export const commands = {
 	duplicatePrompt: (id: string, options?: InvokeOptions) => typedError<Prompt, AppError>(__TAURI_INVOKE("duplicate_prompt", { id }, options)),
 	deletePrompt: (id: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("delete_prompt", { id }, options)),
 	importPromptVaultDb: (dbPath: string, options?: InvokeOptions) => typedError<PromptImportResult, AppError>(__TAURI_INVOKE("import_prompt_vault_db", { dbPath }, options)),
+	saveArticleFromUrl: (url: string, options?: InvokeOptions) => typedError<ImportArticleResult, AppError>(__TAURI_INVOKE("save_article_from_url", { url }, options)),
+	listArticles: (filter: ArticleFilter, options?: InvokeOptions) => typedError<ArticleSummary[], AppError>(__TAURI_INVOKE("list_articles", { filter }, options)),
+	getArticle: (id: string, options?: InvokeOptions) => typedError<ArticleDetail, AppError>(__TAURI_INVOKE("get_article", { id }, options)),
+	getLibraryStats: (options?: InvokeOptions) => typedError<LibraryStats, AppError>(__TAURI_INVOKE("get_library_stats", undefined, options)),
+	setArticleFavorite: (articleId: string, favorite: boolean, options?: InvokeOptions) => typedError<ArticleReadingState, AppError>(__TAURI_INVOKE("set_article_favorite", { articleId, favorite }, options)),
+	setArticleReadingStatus: (articleId: string, status: ReadingStatus, options?: InvokeOptions) => typedError<ArticleReadingState, AppError>(__TAURI_INVOKE("set_article_reading_status", { articleId, status }, options)),
+	getArticleDeleteImpact: (articleId: string, options?: InvokeOptions) => typedError<DeleteArticleImpact, AppError>(__TAURI_INVOKE("get_article_delete_impact", { articleId }, options)),
+	deleteArticle: (articleId: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("delete_article", { articleId }, options)),
+	listReadingCategories: (options?: InvokeOptions) => typedError<ReadingCategory[], AppError>(__TAURI_INVOKE("list_reading_categories", undefined, options)),
+	listReadingTasks: (options?: InvokeOptions) => typedError<TaskSnapshot[], AppError>(__TAURI_INVOKE("list_reading_tasks", undefined, options)),
+	cancelReadingTask: (taskId: string, options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("cancel_reading_task", { taskId }, options)),
+	startArticleImportTask: (url: string, options?: InvokeOptions) => typedError<TaskSnapshot, AppError>(__TAURI_INVOKE("start_article_import_task", { url }, options)),
+	getReadingPreferences: (options?: InvokeOptions) => typedError<ReadingPreferences, AppError>(__TAURI_INVOKE("get_reading_preferences", undefined, options)),
+	saveReadingPreferences: (input: SaveReadingPreferencesInput, options?: InvokeOptions) => typedError<ReadingPreferences, AppError>(__TAURI_INVOKE("save_reading_preferences", { input }, options)),
+	getReadingFeedback: (articleId: string, options?: InvokeOptions) => typedError<ReadingFeedback | null, AppError>(__TAURI_INVOKE("get_reading_feedback", { articleId }, options)),
+	setReadingFeedback: (articleId: string, rating: ReadingFeedbackRating, note: string, options?: InvokeOptions) => typedError<ReadingFeedback, AppError>(__TAURI_INVOKE("set_reading_feedback", { articleId, rating, note }, options)),
+	clearReadingFeedback: (articleId: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("clear_reading_feedback", { articleId }, options)),
+	listArticleAnalyses: (articleId: string, options?: InvokeOptions) => typedError<ArticleAnalysis[], AppError>(__TAURI_INVOKE("list_article_analyses", { articleId }, options)),
+	startArticleAnalysis: (articleId: string, mode: AnalysisMode, includeImages: boolean, options?: InvokeOptions) => typedError<TaskSnapshot, AppError>(__TAURI_INVOKE("start_article_analysis", { articleId, mode, includeImages }, options)),
+	getArticleClassification: (articleId: string, options?: InvokeOptions) => typedError<ArticleClassificationRecord | null, AppError>(__TAURI_INVOKE("get_article_classification", { articleId }, options)),
+	startArticleClassification: (articleId: string, options?: InvokeOptions) => typedError<TaskSnapshot, AppError>(__TAURI_INVOKE("start_article_classification", { articleId }, options)),
+	setArticleCategory: (articleId: string, category: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("set_article_category", { articleId, category }, options)),
+	getTagGraph: (options?: InvokeOptions) => typedError<TagGraphOverview, AppError>(__TAURI_INVOKE("get_tag_graph", undefined, options)),
+	upsertTagAlias: (alias: string, canonical: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("upsert_tag_alias", { alias, canonical }, options)),
+	deleteTagAlias: (alias: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("delete_tag_alias", { alias }, options)),
+	upsertTagRelation: (tag: string, parent: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("upsert_tag_relation", { tag, parent }, options)),
+	deleteTagRelation: (tag: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("delete_tag_relation", { tag }, options)),
+	generateTagMergeSuggestions: (options?: InvokeOptions) => typedError<number, AppError>(__TAURI_INVOKE("generate_tag_merge_suggestions", undefined, options)),
+	confirmTagMerge: (alias: string, canonical: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("confirm_tag_merge", { alias, canonical }, options)),
+	rejectTagMerge: (alias: string, canonical: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("reject_tag_merge", { alias, canonical }, options)),
+	listArticleChatTurns: (articleId: string, options?: InvokeOptions) => typedError<ArticleChatTurn[], AppError>(__TAURI_INVOKE("list_article_chat_turns", { articleId }, options)),
+	startArticleChat: (input: AskArticleChatInput, options?: InvokeOptions) => typedError<TaskSnapshot, AppError>(__TAURI_INVOKE("start_article_chat", { input }, options)),
+	clearArticleChat: (articleId: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("clear_article_chat", { articleId }, options)),
+	listArticleChatMemories: (articleId: string, options?: InvokeOptions) => typedError<ArticleChatMemory[], AppError>(__TAURI_INVOKE("list_article_chat_memories", { articleId }, options)),
+	saveArticleChatMemory: (input: SaveChatMemoryInput, options?: InvokeOptions) => typedError<ArticleChatMemory, AppError>(__TAURI_INVOKE("save_article_chat_memory", { input }, options)),
+	updateArticleChatMemory: (id: string, content: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("update_article_chat_memory", { id, content }, options)),
+	deleteArticleChatMemory: (id: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("delete_article_chat_memory", { id }, options)),
+	searchArticlePassages: (query: string, options?: InvokeOptions) => typedError<SourceSearchResult, AppError>(__TAURI_INVOKE("search_article_passages", { query }, options)),
+	listResearchReports: (options?: InvokeOptions) => typedError<ResearchReportSummary[], AppError>(__TAURI_INVOKE("list_research_reports", undefined, options)),
+	getResearchReport: (id: string, options?: InvokeOptions) => typedError<ResearchReport, AppError>(__TAURI_INVOKE("get_research_report", { id }, options)),
+	startReadingResearch: (question: string, articleIds: string[], options?: InvokeOptions) => typedError<TaskSnapshot, AppError>(__TAURI_INVOKE("start_reading_research", { question, articleIds }, options)),
+	listReadingNotes: (filter: ReadingNoteFilter, options?: InvokeOptions) => typedError<ReadingNotePage, AppError>(__TAURI_INVOKE("list_reading_notes", { filter }, options)),
+	createReadingNote: (input: CreateReadingNoteInput, options?: InvokeOptions) => typedError<ReadingNoteItem, AppError>(__TAURI_INVOKE("create_reading_note", { input }, options)),
+	updateReadingNote: (input: UpdateReadingNoteInput, options?: InvokeOptions) => typedError<ReadingNoteItem, AppError>(__TAURI_INVOKE("update_reading_note", { input }, options)),
+	listPracticeRuns: (noteId: string, options?: InvokeOptions) => typedError<PracticeRun[], AppError>(__TAURI_INVOKE("list_practice_runs", { noteId }, options)),
+	savePracticeRun: (input: SavePracticeRunInput, options?: InvokeOptions) => typedError<PracticeRun, AppError>(__TAURI_INVOKE("save_practice_run", { input }, options)),
+	deletePracticeRun: (id: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("delete_practice_run", { id }, options)),
+	listReadingTopics: (includeArchived: boolean, options?: InvokeOptions) => typedError<ReadingTopicSummary[], AppError>(__TAURI_INVOKE("list_reading_topics", { includeArchived }, options)),
+	getReadingTopic: (id: string, options?: InvokeOptions) => typedError<ReadingTopicDetail, AppError>(__TAURI_INVOKE("get_reading_topic", { id }, options)),
+	saveReadingTopic: (input: SaveReadingTopicInput, options?: InvokeOptions) => typedError<ReadingTopicDetail, AppError>(__TAURI_INVOKE("save_reading_topic", { input }, options)),
+	addArticleToTopic: (topicId: string, articleId: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("add_article_to_topic", { topicId, articleId }, options)),
+	removeArticleFromTopic: (topicId: string, articleId: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("remove_article_from_topic", { topicId, articleId }, options)),
+	addNoteToTopic: (topicId: string, noteId: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("add_note_to_topic", { topicId, noteId }, options)),
+	removeNoteFromTopic: (topicId: string, noteId: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("remove_note_from_topic", { topicId, noteId }, options)),
+	deleteReadingTopic: (id: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("delete_reading_topic", { id }, options)),
+	listTopicReports: (topicId: string, options?: InvokeOptions) => typedError<TopicReport[], AppError>(__TAURI_INVOKE("list_topic_reports", { topicId }, options)),
+	startTopicQa: (topicId: string, question: string, options?: InvokeOptions) => typedError<TaskSnapshot, AppError>(__TAURI_INVOKE("start_topic_qa", { topicId, question }, options)),
+	startArticleNovelty: (topicId: string, targetArticleId: string, options?: InvokeOptions) => typedError<TaskSnapshot, AppError>(__TAURI_INVOKE("start_article_novelty", { topicId, targetArticleId }, options)),
+	getReaderProfileStats: (options?: InvokeOptions) => typedError<ReaderProfileStats, AppError>(__TAURI_INVOKE("get_reader_profile_stats", undefined, options)),
+	listReaderInsights: (options?: InvokeOptions) => typedError<ReaderInsight[], AppError>(__TAURI_INVOKE("list_reader_insights", undefined, options)),
+	startReaderProfileInsight: (options?: InvokeOptions) => typedError<TaskSnapshot, AppError>(__TAURI_INVOKE("start_reader_profile_insight", undefined, options)),
+	linkReadingEntity: (sourceType: string, sourceId: string, targetType: string, targetId: string, relationType: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("link_reading_entity", { sourceType, sourceId, targetType, targetId, relationType }, options)),
+	unlinkReadingEntity: (sourceType: string, sourceId: string, targetType: string, targetId: string, relationType: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("unlink_reading_entity", { sourceType, sourceId, targetType, targetId, relationType }, options)),
+	listReadingLinksBySource: (sourceType: string, sourceId: string, targetType: string, options?: InvokeOptions) => typedError<GenericLinkItem[], AppError>(__TAURI_INVOKE("list_reading_links_by_source", { sourceType, sourceId, targetType }, options)),
+	listReadingLinksByTarget: (targetType: string, targetId: string, sourceType: string, options?: InvokeOptions) => typedError<GenericLinkItem[], AppError>(__TAURI_INVOKE("list_reading_links_by_target", { targetType, targetId, sourceType }, options)),
+	getSkillReadingLinks: (skillId: string, options?: InvokeOptions) => typedError<SkillReadingReverseLinks, AppError>(__TAURI_INVOKE("get_skill_reading_links", { skillId }, options)),
+	previewInsightlensImport: (sourceDbPath: string, options?: InvokeOptions) => typedError<InsightLensPreview, AppError>(__TAURI_INVOKE("preview_insightlens_import", { sourceDbPath }, options)),
+	runInsightlensImport: (sourceDbPath: string, overwriteProfile: boolean, options?: InvokeOptions) => typedError<InsightLensImportResult, AppError>(__TAURI_INVOKE("run_insightlens_import", { sourceDbPath, overwriteProfile }, options)),
 	addNoteReference: (sourceType: NoteLinkSourceType, sourceId: string, noteId: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("add_note_reference", { sourceType, sourceId, noteId }, options)),
 	removeNoteReference: (sourceType: NoteLinkSourceType, sourceId: string, noteId: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("remove_note_reference", { sourceType, sourceId, noteId }, options)),
 	listReferencedNotes: (sourceType: NoteLinkSourceType, sourceId: string, options?: InvokeOptions) => typedError<LinkedNoteRef[], AppError>(__TAURI_INVOKE("list_referenced_notes", { sourceType, sourceId }, options)),
@@ -225,6 +299,8 @@ export type AiTestResult = {
 	reply_preview: string,
 };
 
+export type AnalysisMode = "card" | "deep";
+
 /**
  *  带 `code` 判别标签的错误枚举。
  * 
@@ -240,8 +316,167 @@ export type AppError =
 { code: "conflict"; message: string } | 
 /**  数据库访问失败。 */
 { code: "db"; message: string } | 
+/**  用户取消或退出中止的任务。 */
+{ code: "cancelled"; message: string } | 
 /**  未归入以上类别的内部错误。 */
 { code: "internal"; message: string };
+
+export type Article = {
+	id: string,
+	title: string,
+	author: string,
+	source_url: string,
+	source_domain: string,
+	published_at: string,
+	content_hash: string,
+	original_content_hash?: string | null,
+	markdown: string,
+	image_count: number,
+	created_at: string,
+};
+
+export type ArticleAnalysis = {
+	id: string,
+	article_id: string,
+	content_hash: string,
+	mode: AnalysisMode,
+	reading_verdict: ReadingVerdict,
+	reason: string,
+	markdown: string,
+	evidence: EvidenceItem[],
+	assessment: ReadingAssessment,
+	classification: ArticleClassification,
+	reading_context: ReadingContextSnapshot,
+	model_name: string,
+	image_count: number,
+	created_at: string,
+};
+
+export type ArticleBlock = {
+	article_id: string,
+	block_id: string,
+	seq: number,
+	kind: ArticleBlockKind,
+	text: string,
+};
+
+/**  版本内可引用片段类型。 */
+export type ArticleBlockKind = "heading" | "code" | "table" | "paragraph" | "image";
+
+export type ArticleChatMemory = {
+	id: string,
+	article_id: string,
+	content_hash: string,
+	source_turn_id: string,
+	kind: ChatMemoryKind,
+	content: string,
+	created_at: string,
+	updated_at: string,
+};
+
+export type ArticleChatTurn = {
+	id: string,
+	article_id: string,
+	content_hash: string,
+	question: string,
+	selection_block_id: string,
+	selection_quote: string,
+	analysis_id: string,
+	markdown: string,
+	references: SourceReference[],
+	context_usage: ChatContextUsage,
+	model_name: string,
+	created_at: string,
+};
+
+export type ArticleClassification = {
+	category: string,
+	tags: string[],
+};
+
+export type ArticleClassificationRecord = {
+	article_id: string,
+	category: string,
+	tags: string[],
+	manual: boolean,
+	updated_at: string,
+};
+
+export type ArticleDetail = {
+	article: Article,
+	blocks: ArticleBlock[],
+	images: ArticleImage[],
+	reading_state: ArticleReadingState,
+	versions: ArticleVersionSummary[],
+};
+
+export type ArticleFilter = {
+	query?: string | null,
+	favorite_only?: boolean | null,
+	unanalyzed_only?: boolean | null,
+	uncategorized_only?: boolean | null,
+	category?: string | null,
+	tag?: string | null,
+	verdict?: string | null,
+	status?: ReadingStatus | null,
+	sort?: ArticleSort | null,
+};
+
+export type ArticleImage = {
+	article_id: string,
+	image_id: string,
+	source_url: string,
+	alt: string,
+	mime: string,
+	rel_path: string,
+};
+
+export type ArticleReadingState = {
+	article_id: string,
+	favorited_at?: string | null,
+	status: ReadingStatus,
+	updated_at: string,
+};
+
+export type ArticleSort = "newest" | "oldest" | "title";
+
+/**  列表视图轻量摘要（不含完整 Markdown 正文）。 */
+export type ArticleSummary = {
+	id: string,
+	title: string,
+	author: string,
+	source_url: string,
+	source_domain: string,
+	published_at: string,
+	content_hash: string,
+	image_count: number,
+	created_at: string,
+	is_favorite: boolean,
+	favorited_at?: string | null,
+	status: ReadingStatus,
+	version_count: number,
+	has_analysis: boolean,
+	reading_verdict?: string | null,
+	category?: string | null,
+	tags: string[],
+};
+
+/**  文章阅读详情（含同链接其他版本列表）。 */
+export type ArticleVersionSummary = {
+	id: string,
+	content_hash: string,
+	title: string,
+	created_at: string,
+};
+
+export type AskArticleChatInput = {
+	article_id: string,
+	content_hash: string,
+	question: string,
+	selection_block_id?: string | null,
+	selection_quote?: string | null,
+	analysis_id?: string | null,
+};
 
 /**  反向引用中的一条来源记录（项目 / 决策 / 面试题 / 来源踩坑 / 相关笔记）。 */
 export type BacklinkItem = {
@@ -259,6 +494,20 @@ export type BackupSnapshotInfo = {
 	size_bytes: number | null,
 	modified_at: string,
 };
+
+export type ChatContextUsage = {
+	input_characters: number,
+	input_limit: number,
+	output_tokens: number,
+	source_blocks: number,
+	total_blocks: number,
+	total_turns: number,
+	analysis_used: boolean,
+	recalled_turn_ids: string[],
+	memory_ids: string[],
+};
+
+export type ChatMemoryKind = "note" | "correction" | "mastered";
 
 /**  创建决策输入。 */
 export type CreateDecisionInput = {
@@ -352,6 +601,17 @@ export type CreatePromptInput = {
 	is_pinned?: boolean,
 };
 
+export type CreateReadingNoteInput = {
+	title: string,
+	content_md: string,
+	note_kind: ReadingNoteKind,
+	tags: string[],
+	source_article_id?: string | null,
+	source_block_id?: string | null,
+	source_excerpt?: string | null,
+	source_turn_id?: string | null,
+};
+
 /**  新建技能输入。 */
 export type CreateSkillInput = {
 	name: string,
@@ -381,6 +641,19 @@ export type Decision = {
 /**  决策状态。 */
 export type DecisionStatus = "proposed" | "accepted" | "superseded";
 
+export type DeleteArticleImpact = {
+	article_id: string,
+	title: string,
+	content_hash: string,
+	other_version_count: number,
+	image_count: number,
+	analysis_count: number,
+	chat_turn_count: number,
+	memory_count: number,
+	topic_link_count: number,
+	preserved_note_count: number,
+};
+
 /**  扫描到的关键项目文档索引（供预览及后续 AI 自动分析作为上下文清单）。 */
 export type DetectedDoc = {
 	/**  相对项目根目录的正斜杠路径。 */
@@ -397,7 +670,13 @@ export type DetectedSkill = {
 };
 
 /**  可被检索的实体类型，取值与 `search_docs.entity_type` 一一对应。 */
-export type EntityType = "project" | "pitfall" | "decision" | "harvest" | "skill" | "interview_question" | "note" | "prompt";
+export type EntityType = "project" | "pitfall" | "decision" | "harvest" | "skill" | "interview_question" | "note" | "prompt" | "article" | "topic";
+
+export type EvidenceItem = {
+	blockId: string,
+	quote: string,
+	note: string,
+};
 
 /**  导出模式。 */
 export type ExportMode = "archive" | "resume_star" | "interview";
@@ -406,6 +685,46 @@ export type ExportMode = "archive" | "resume_star" | "interview";
 export type ExportProjectResult = {
 	output_path: string,
 	copied_assets: number,
+};
+
+export type FeedbackSnapshotItem = {
+	articleId: string,
+	title: string,
+	rating: ReadingFeedbackRating,
+	note: string,
+	updatedAt: string,
+};
+
+/**  按岗位 JD 生成多版本简历描述的请求参数。 */
+export type GenerateResumeVariantsInput = {
+	project_id: string,
+	target_role?: string,
+	jd_text: string,
+	style?: ResumeStyle,
+	include_local_docs?: boolean,
+};
+
+/**  按 JD 生成多版本简历描述的完整响应。 */
+export type GenerateResumeVariantsResult = {
+	target_role?: string,
+	style?: ResumeStyle,
+	variants?: ResumeVariantDraft[],
+	jd_keywords_matched?: string[],
+	jd_gaps?: string[],
+	missing_metrics?: string[],
+	context_chars?: number,
+	used_docs?: string[],
+	source_counts?: ResumeSourceCounts,
+};
+
+export type GenericLinkItem = {
+	source_type: string,
+	source_id: string,
+	target_type: string,
+	target_id: string,
+	relation_type: string,
+	title: string,
+	created_at: string,
 };
 
 /**  收获 / 项目亮点记录。 */
@@ -439,6 +758,22 @@ export type HarvestSource = {
 	project_id?: string | null,
 };
 
+export type ImportArticleResult = {
+	article: ArticleDetail,
+	duplicated: boolean,
+	skipped_images: number,
+	warnings: string[],
+};
+
+export type ImportEntityStat = {
+	category: string,
+	read: number,
+	inserted: number,
+	reused: number,
+	skipped: number,
+	failed: number,
+};
+
 /**  确认从文件夹导入创建项目的输入。 */
 export type ImportProjectFromFolderInput = {
 	local_repo_path: string,
@@ -458,6 +793,29 @@ export type ImportProjectFromFolderInput = {
 export type ImportZipResult = {
 	restored_assets: number,
 	warnings: string[],
+};
+
+export type InsightLensImportResult = {
+	backup_file: string,
+	converted_images: number,
+	stats: ImportEntityStat[],
+	warnings: string[],
+	failures: string[],
+};
+
+export type InsightLensPreview = {
+	source_path: string,
+	user_version: number,
+	has_profile_conflict: boolean,
+	counts: ImportEntityStat[],
+	warnings: string[],
+};
+
+export type InterestSuggestion = {
+	name: string,
+	reason: string,
+	sourceKind: string,
+	sourceId: string,
 };
 
 /**  项目面试题。 */
@@ -533,6 +891,15 @@ export type KbNoteFilter = {
 /**  笔记列表排序方式。 */
 export type KbNoteSort = "updated_desc" | "accessed_desc";
 
+export type LibraryStats = {
+	total_articles: number,
+	favorite_count: number,
+	unanalyzed_count: number,
+	uncategorized_count: number,
+	analyzed_count: number,
+	favorite_sources: SourceCount[],
+};
+
 /**  被某个实体引用的笔记摘要（用于列表展示与面试导出第 ⑦ 节）。 */
 export type LinkedNoteRef = {
 	note_id: string,
@@ -559,6 +926,14 @@ export type NoteBacklinks = {
 
 /**  可主动引用知识笔记的来源实体类型。 */
 export type NoteLinkSourceType = "project" | "decision" | "interview_question" | "note";
+
+export type NoveltyFinding = {
+	kind: string,
+	title: string,
+	explanation: string,
+	targetReferences: SourceReference[],
+	priorReferences: SourceReference[],
+};
 
 /**  未被任何 Markdown 字段引用的孤儿图片信息。 */
 export type OrphanAsset = {
@@ -616,6 +991,45 @@ export type PitfallSkillRef = {
 
 /**  踩坑解决状态。 */
 export type PitfallStatus = "open" | "workaround" | "solved";
+
+export type PracticeRun = {
+	id: string,
+	note_id: string,
+	source_article_id?: string | null,
+	source_content_hash: string,
+	title: string,
+	environment: string,
+	steps: string,
+	expected: string,
+	actual: string,
+	evidence: string,
+	conclusion: string,
+	status: PracticeStatus,
+	confirmed: boolean,
+	confirmed_at?: string | null,
+	revision: number,
+	created_at: string,
+	updated_at: string,
+};
+
+export type PracticeStatus = "draft" | "running" | "verified" | "failed";
+
+export type PreferencesSnapshot = {
+	project: string,
+	goal: string,
+	focus: string,
+	knowledge: string,
+	displayName: string,
+	background: string,
+	interests: string[],
+	depth: ReadingDepth,
+};
+
+export type PriorArticleInfo = {
+	article_id: string,
+	title: string,
+	basis: string,
+};
 
 /**  项目，对应 `projects` 表的一行。 */
 export type Project = {
@@ -683,6 +1097,21 @@ export type ProjectFolderScan = {
 
 /**  项目定位。 */
 export type ProjectKind = "personal" | "work" | "opensource" | "learning";
+
+/**  持久化在 `project_resume_variants` 表中的单个简历版本。 */
+export type ProjectResumeVariant = {
+	id: string,
+	project_id: string,
+	label: string,
+	target_role: string,
+	jd_text: string,
+	focus_angle: string,
+	content_md: string,
+	match_summary: ResumeMatchSummary,
+	is_active: boolean,
+	created_at: string,
+	updated_at: string,
+};
 
 /**  项目卡片或工作台顶部展示的技术栈绑定项。 */
 export type ProjectSkillBadge = {
@@ -755,6 +1184,150 @@ export type PromptTagStat = {
 	count: number,
 };
 
+export type ReaderInsight = {
+	id: string,
+	markdown: string,
+	interests: InterestSuggestion[],
+	model_name: string,
+	created_at: string,
+};
+
+export type ReaderProfileStats = {
+	articles: number,
+	favorites: number,
+	analyzed: number,
+	unread: number,
+	reading: number,
+	read: number,
+	revisit: number,
+	mastered_records: number,
+	total_notes: number,
+	open_questions: number,
+	open_actions: number,
+	verified_action_tasks: number,
+	total_practice_runs: number,
+	category_counts: ([string, number])[],
+	top_tags: ([string, number])[],
+	recent_notes: ReadingNoteItem[],
+};
+
+export type ReadingAssessment = {
+	quality: string,
+	relevance: string,
+	gain: string,
+	readingPath: string,
+	limitations: string,
+};
+
+export type ReadingCategory = {
+	id: string,
+	label: string,
+};
+
+/**  每次分析/问答保存的阅读背景快照（保障历史结果不可变）。 */
+export type ReadingContextSnapshot = {
+	preferences: PreferencesSnapshot,
+	feedback: FeedbackSnapshotItem[],
+};
+
+export type ReadingDepth = "beginner" | "practical" | "advanced";
+
+export type ReadingFeedback = {
+	article_id: string,
+	rating: ReadingFeedbackRating,
+	note: string,
+	updated_at: string,
+};
+
+export type ReadingFeedbackRating = "useful" | "not_useful" | "misjudged" | "mastered";
+
+export type ReadingNoteFilter = {
+	query?: string | null,
+	source_article_id?: string | null,
+	kind?: ReadingNoteKind | null,
+	completed?: boolean | null,
+	favorite_only?: boolean | null,
+	tag?: string | null,
+	page?: number | null,
+};
+
+export type ReadingNoteItem = {
+	id: string,
+	title: string,
+	content_md: string,
+	note_kind: ReadingNoteKind,
+	is_favorite: boolean,
+	completed: boolean,
+	tags: string[],
+	revision: number,
+	source_article_id?: string | null,
+	source_content_hash: string,
+	source_url: string,
+	source_title: string,
+	source_block_id: string,
+	source_turn_id: string,
+	source_excerpt: string,
+	source_question: string,
+	practice_count: number,
+	verified_practice_count: number,
+	created_at: string,
+	updated_at: string,
+};
+
+export type ReadingNoteKind = "note" | "question" | "action";
+
+export type ReadingNotePage = {
+	items: ReadingNoteItem[],
+	total: number,
+	page: number,
+	page_size: number,
+};
+
+/**  阅读背景、讲解方式与运行上限（与个人画像 G8 共用）。 */
+export type ReadingPreferences = {
+	project: string,
+	goal: string,
+	focus: string,
+	knowledge: string,
+	display_name: string,
+	background: string,
+	interests: string[],
+	depth: ReadingDepth,
+	max_import_concurrency: number,
+	max_analysis_concurrency: number,
+	request_timeout_secs: number,
+	max_article_chars: number,
+	max_images: number,
+	max_chat_input_chars: number,
+	max_chat_output_tokens: number,
+	updated_at: string,
+};
+
+/**  主动阅读状态（导入、打开、收藏、生成报告均不自动修改）。 */
+export type ReadingStatus = "unread" | "reading" | "read" | "revisit";
+
+export type ReadingTopicDetail = {
+	topic: ReadingTopicSummary,
+	article_ids: string[],
+	note_ids: string[],
+};
+
+export type ReadingTopicSummary = {
+	id: string,
+	title: string,
+	goal: string,
+	description: string,
+	archived: boolean,
+	revision: number,
+	article_count: number,
+	note_count: number,
+	report_count: number,
+	created_at: string,
+	updated_at: string,
+};
+
+export type ReadingVerdict = "read" | "skim" | "skip";
+
 /**  FTS 全量重建结果。 */
 export type RebuildIndexResult = {
 	indexed_count: number,
@@ -766,6 +1339,90 @@ export type RenderedMarkdown = {
 	asset_refs: string[],
 };
 
+export type ResearchKind = "research" | "compare";
+
+export type ResearchReport = {
+	id: string,
+	kind: ResearchKind,
+	question: string,
+	keywords: string[],
+	total_matches: number,
+	source_count: number,
+	article_ids: string[],
+	markdown: string,
+	references: SourceReference[],
+	reading_context: ReadingContextSnapshot,
+	model_name: string,
+	created_at: string,
+};
+
+export type ResearchReportSummary = {
+	id: string,
+	kind: ResearchKind,
+	question: string,
+	total_matches: number,
+	source_count: number,
+	model_name: string,
+	created_at: string,
+};
+
+/**  单份版本的 JD 匹配与生成元数据快照（持久化于 `match_summary_json`）。 */
+export type ResumeMatchSummary = {
+	target_role?: string,
+	style?: ResumeStyle,
+	rationale?: string,
+	jd_keywords_matched?: string[],
+	jd_gaps?: string[],
+	missing_metrics?: string[],
+	context_chars?: number,
+	used_docs?: string[],
+	source_counts?: ResumeSourceCounts,
+};
+
+/**  聚合生成时实际引用的项目素材计数（向用户透明披露）。 */
+export type ResumeSourceCounts = {
+	skill_count: number,
+	decision_count: number,
+	pitfall_count: number,
+	harvest_count: number,
+};
+
+/**  单条严格遵循 STAR 法则的简历项目要点（极简 S/A/R 锚点 + 流畅简历成稿）。 */
+export type ResumeStarBullet = {
+	/**  4–8 字精炼加粗小标题（面向面试官视角，禁用内部函数名）。 */
+	title: string,
+	/**  Situation & Task 简明锚点（≤ 25 字：面临的痛点/风险/约束）。 */
+	situation_task: string,
+	/**  Action 简明锚点（≤ 30 字：主导设计的架构与取舍）。 */
+	action: string,
+	/**  Result 简明锚点（≤ 25 字：系统级收益或 `[待补充：...]`）。 */
+	result: string,
+	/**  融合成自然流畅、无生硬 S/T/A/R 标签的大厂简历单条成稿（70–105 字）。 */
+	rendered_bullet: string,
+};
+
+/**  生成简历描述时的版式风格。 */
+export type ResumeStyle = 
+/**  标准大厂版：一句话定位 + 核心技术栈 + 3–5 条「加粗短标题：STAR」Bullet。 */
+"standard" | 
+/**  一页纸极简版：2–3 条高密度 Bullet。 */
+"compact";
+
+/**  AI 生成的单个候选版本（经用户审阅确认后再保存入库）。 */
+export type ResumeVariantDraft = {
+	label: string,
+	focus_angle?: string,
+	rationale?: string,
+	/**  一句话项目定位（行业视角，禁用内部代号）。 */
+	project_positioning?: string,
+	/**  精炼且对齐 JD 的核心技术栈（6–9 项）。 */
+	tech_stack?: string,
+	/**  结构化 STAR 要点列表，既支撑严谨成稿也可辅助面试追问准备。 */
+	bullets?: ResumeStarBullet[],
+	/**  最终可直接复制粘贴进简历的 Markdown 成稿。 */
+	content_md?: string,
+};
+
 /**  更新 AI 配置输入（`api_key` 为 `None` 或空串时保留已有密钥；`clear_api_key: true` 显式清空）。 */
 export type SaveAiConfigInput = {
 	base_url: string,
@@ -773,6 +1430,68 @@ export type SaveAiConfigInput = {
 	api_key?: string | null,
 	clear_api_key?: boolean,
 	timeout_secs?: number | null,
+};
+
+export type SaveChatMemoryInput = {
+	article_id: string,
+	content_hash: string,
+	source_turn_id: string,
+	kind: ChatMemoryKind,
+	content: string,
+};
+
+export type SavePracticeRunInput = {
+	id?: string | null,
+	expected_revision?: number | null,
+	note_id: string,
+	title: string,
+	environment: string,
+	steps: string,
+	expected: string,
+	actual: string,
+	evidence: string,
+	conclusion: string,
+	status: PracticeStatus,
+	confirmed: boolean,
+};
+
+export type SaveReadingPreferencesInput = {
+	project: string,
+	goal: string,
+	focus: string,
+	knowledge: string,
+	display_name: string,
+	background: string,
+	interests: string[],
+	depth: ReadingDepth,
+	max_import_concurrency?: number | null,
+	max_analysis_concurrency?: number | null,
+	request_timeout_secs?: number | null,
+	max_article_chars?: number | null,
+	max_images?: number | null,
+	max_chat_input_chars?: number | null,
+	max_chat_output_tokens?: number | null,
+};
+
+export type SaveReadingTopicInput = {
+	id?: string | null,
+	title: string,
+	goal: string,
+	description: string,
+	archived?: boolean | null,
+	article_ids?: string[] | null,
+};
+
+/**  新建 / 另存简历版本输入。 */
+export type SaveResumeVariantInput = {
+	project_id: string,
+	label: string,
+	target_role?: string,
+	jd_text?: string,
+	focus_angle?: string,
+	content_md: string,
+	match_summary?: ResumeMatchSummary,
+	set_active?: boolean,
 };
 
 /**  单条全局搜索命中结果。 */
@@ -837,12 +1556,113 @@ export type SkillEvidenceProject = {
 /**  掌握熟练度。 */
 export type SkillProficiency = "wishlist" | "learning" | "practicing" | "proficient";
 
+export type SkillReadingReverseLinks = {
+	articles: GenericLinkItem[],
+	notes: GenericLinkItem[],
+	practice_runs: GenericLinkItem[],
+};
+
 /**  带引用计数的技能列表项。 */
 export type SkillSummary = {
 	skill: Skill,
 	project_count: number,
 	pitfall_count: number,
 };
+
+export type SourceCount = {
+	domain: string,
+	count: number,
+};
+
+export type SourceReference = {
+	articleId: string,
+	blockId: string,
+	quote: string,
+	note: string,
+};
+
+export type SourceSearchHit = {
+	article_id: string,
+	content_hash: string,
+	title: string,
+	source_url: string,
+	block_id: string,
+	text: string,
+};
+
+export type SourceSearchResult = {
+	total: number,
+	hits: SourceSearchHit[],
+};
+
+export type TagAlias = {
+	alias: string,
+	canonical: string,
+	created_at: string,
+};
+
+export type TagGraphOverview = {
+	tags: TagStat[],
+	aliases: TagAlias[],
+	relations: TagRelation[],
+	suggestions: TagMergeSuggestion[],
+};
+
+export type TagMergeSuggestion = {
+	alias: string,
+	canonical: string,
+	reason: string,
+	created_at: string,
+};
+
+export type TagRelation = {
+	tag: string,
+	parent: string,
+	created_at: string,
+};
+
+export type TagStat = {
+	tag: string,
+	count: number,
+	aliases: string[],
+	parent?: string | null,
+};
+
+export type TaskSnapshot = {
+	id: string,
+	kind: string,
+	article_id?: string | null,
+	topic_id?: string | null,
+	title: string,
+	source_url: string,
+	state: TaskState,
+	stage: string,
+	message: string,
+	error?: string | null,
+	created_at: string,
+	updated_at: string,
+};
+
+export type TaskState = "queued" | "running" | "saving" | "completed" | "failed" | "cancelled";
+
+export type TopicReport = {
+	id: string,
+	topic_id: string,
+	kind: TopicReportKind,
+	article_id: string,
+	question: string,
+	markdown: string,
+	references: SourceReference[],
+	findings: NoveltyFinding[],
+	prior_articles: PriorArticleInfo[],
+	used_note_ids: string[],
+	reading_context: ReadingContextSnapshot,
+	snapshot_revision: number,
+	model_name: string,
+	created_at: string,
+};
+
+export type TopicReportKind = "qa" | "novelty";
 
 /**  更新决策输入；`superseded_by_id: Some("")` 清空为 `NULL`。 */
 export type UpdateDecisionInput = {
@@ -946,6 +1766,24 @@ export type UpdatePromptInput = {
 	tags?: string[] | null,
 	is_favorite?: boolean | null,
 	is_pinned?: boolean | null,
+};
+
+export type UpdateReadingNoteInput = {
+	id: string,
+	expected_revision: number,
+	title: string,
+	content_md: string,
+	note_kind: ReadingNoteKind,
+	tags: string[],
+	is_favorite: boolean,
+	completed: boolean,
+};
+
+/**  更新既有简历版本输入。 */
+export type UpdateResumeVariantInput = {
+	label?: string | null,
+	target_role?: string | null,
+	content_md?: string | null,
 };
 
 /**  更新技能输入（`color: Some("")` 清空为 `NULL`）。 */

@@ -340,7 +340,7 @@ export function PitfallDrawer({
                       value={draft.project_id}
                       onChange={(e) => patch({ project_id: e.target.value })}
                     >
-                      <option value="">无归属（独立排错）</option>
+                      <option value="">不属于任何项目</option>
                       {projects.data?.map((p) => (
                         <option key={p.id} value={p.id}>
                           {p.name}
@@ -377,13 +377,13 @@ export function PitfallDrawer({
                 </div>
 
                 <div className="flex flex-col gap-1">
-                  <Label htmlFor="pitfall-ref-url">参考链接 / 代码锚点（Commit / PR / Issue）</Label>
+                  <Label htmlFor="pitfall-ref-url">参考链接</Label>
                   <div className="flex gap-1.5">
                     <Input
                       id="pitfall-ref-url"
                       value={draft.reference_url}
                       onChange={(e) => patch({ reference_url: e.target.value })}
-                      placeholder="https://github.com/..."
+                      placeholder="贴 Commit、PR 或 Issue 链接"
                       className="h-8 text-xs"
                     />
                     {draft.reference_url.startsWith("http") && (
@@ -401,7 +401,7 @@ export function PitfallDrawer({
                 </div>
 
                 <section className="flex flex-col gap-1.5">
-                  <Label>1. 现象与报错（支持直接粘贴截图）</Label>
+                  <Label>1. 现象与报错</Label>
                   <MarkdownEditor
                     docKey={`pitfall:${pitfall.id}:symptom`}
                     value={draft.symptom_md}
@@ -419,9 +419,6 @@ export function PitfallDrawer({
                   >
                     {showInvestigation ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
                     2. 排查过程
-                    {!showInvestigation && draft.investigation_md.trim() === "" && (
-                      <span className="text-[11px] opacity-70">（记录尝试、观察与判断）</span>
-                    )}
                   </button>
                   <AutoHeight deps={[showInvestigation]} transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}>
                     {showInvestigation && (
@@ -444,9 +441,6 @@ export function PitfallDrawer({
                   >
                     {showRootCause ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
                     3. 根因分析
-                    {!showRootCause && draft.root_cause_md.trim() === "" && (
-                      <span className="text-[11px] opacity-70">（open 状态暂空，点击展开补充）</span>
-                    )}
                   </button>
                   <AutoHeight deps={[showRootCause]} transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}>
                     {showRootCause && (
@@ -469,9 +463,6 @@ export function PitfallDrawer({
                   >
                     {showSolution ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
                     4. 解决方案
-                    {!showSolution && draft.solution_md.trim() === "" && (
-                      <span className="text-[11px] opacity-70">（解决后补充）</span>
-                    )}
                   </button>
                   <AutoHeight deps={[showSolution]} transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}>
                     {showSolution && (
@@ -494,9 +485,6 @@ export function PitfallDrawer({
                   >
                     {showVerification ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
                     5. 验证结果
-                    {!showVerification && draft.verification_md.trim() === "" && (
-                      <span className="text-[11px] opacity-70">（测试命令、输出、截图与适用条件）</span>
-                    )}
                   </button>
                   <AutoHeight deps={[showVerification]} transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}>
                     {showVerification && (
@@ -513,9 +501,7 @@ export function PitfallDrawer({
 
                 {(derivedNotes.data?.length ?? 0) > 0 && (
                   <section className="flex flex-col gap-1.5 rounded-lg border bg-muted/20 p-3">
-                    <span className="text-xs font-medium text-muted-foreground">
-                      已整理为知识笔记（保留来源）
-                    </span>
+                    <span className="text-xs font-medium text-muted-foreground">已整理为知识笔记</span>
                     <div className="flex flex-wrap gap-1.5">
                       {derivedNotes.data?.map((n) => (
                         <button
@@ -532,9 +518,7 @@ export function PitfallDrawer({
                         >
                           <BookOpen className="size-3 text-muted-foreground" />
                           <span>{n.title}</span>
-                          <span className="text-[10px] text-muted-foreground">
-                            （{n.folder_path}）
-                          </span>
+                          <span className="text-[10px] text-muted-foreground">{n.folder_path}</span>
                         </button>
                       ))}
                     </div>
@@ -610,7 +594,7 @@ export function PitfallDrawer({
         open={confirmDelete}
         onOpenChange={setConfirmDelete}
         title="删除踩坑记录"
-        description="删除后无法恢复，关联的全文索引也会同步清理。确认删除？"
+        description="删除后无法恢复，确认删除？"
         confirmLabel="删除"
         destructive
         pending={deletePitfall.isPending}
@@ -657,7 +641,7 @@ export function PitfallDrawer({
             <DialogTitle>从踩坑整理为独立笔记</DialogTitle>
           </DialogHeader>
           <p className="text-xs text-muted-foreground">
-            将在同一事务内复制现象、排查、根因、解法、验证、图片引用与技术标签到新笔记，保留来源关系；之后两边可独立编辑。
+            新笔记会带上现象、排查、根因、解法、验证、图片和技术标签。原记录保持不变，两边之后可以各自编辑。
           </p>
           <div className="flex flex-col gap-2">
             <div className="flex flex-col gap-1">

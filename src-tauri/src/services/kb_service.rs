@@ -379,6 +379,15 @@ impl KbService {
                     OR (target_type = 'note' AND target_id = ?1)",
                 params![id],
             )?;
+            // 笔记被专题引用时，下面的级联删除会改变专题成员：同步递增专题版本，
+            // 与「手动移除笔记成员」保持一致，否则历史报告的快照版本会失真
+            if tx.table_exists(None, "topic_notes")? {
+                tx.execute(
+                    "UPDATE reading_topics SET revision = revision + 1, updated_at = ?2
+                     WHERE id IN (SELECT topic_id FROM topic_notes WHERE note_id = ?1)",
+                    params![id, now_utc_rfc3339()],
+                )?;
+            }
             tx.execute("DELETE FROM kb_notes WHERE id = ?1", params![id])?;
             tx.commit()?;
             Ok::<(), AppError>(())

@@ -1,21 +1,30 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { motion } from "motion/react";
 import { matchPath, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   AlertCircle,
   BookOpen,
+  BookSearch,
   Bug,
   FolderKanban,
+  FolderOpen,
   Layers,
+  Library,
   MessageSquareText,
+  NotebookPen,
   PanelLeft,
   Pin,
   Search,
   Settings,
+  UserRound,
 } from "lucide-react";
+import type { Project } from "@/bindings";
 import { CommandPalette } from "@/components/command-palette/command-palette";
+import { TaskDrawer } from "@/components/tasks/task-drawer";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useProjects } from "@/features/projects/api";
+import { loadProjectHub } from "@/features/projects/load-project-hub";
 import { cn } from "@/lib/utils";
 import { flushAllDirty, useDirtyStore } from "@/stores/dirty";
 import { applyTheme, useUiStore } from "@/stores/ui";
@@ -24,11 +33,88 @@ import { useCloseGuard } from "./close-guard";
 /** 一级导航。 */
 const NAV_ITEMS = [
   { to: "/projects", label: "项目档案", icon: FolderKanban },
+  { to: "/reading", label: "阅读馆", icon: Library },
+  { to: "/reading-notes", label: "阅读笔记", icon: NotebookPen },
+  { to: "/topics", label: "学习专题", icon: FolderOpen },
+  { to: "/research", label: "资料研究", icon: BookSearch },
+  { to: "/profile", label: "个人画像", icon: UserRound },
   { to: "/kb", label: "知识库", icon: BookOpen },
   { to: "/prompts", label: "提示词管理", icon: MessageSquareText },
   { to: "/pitfalls", label: "全局踩坑库", icon: Bug },
   { to: "/skills", label: "技术栈词典", icon: Layers },
 ] as const;
+
+/** 快捷键提示按平台显示：macOS 用 ⌘，其余系统用 Ctrl。 */
+const MOD = navigator.userAgent.includes("Mac") ? "⌘" : "Ctrl";
+const SHORTCUT_SEARCH = `${MOD} K`;
+const SHORTCUT_SIDEBAR = `${MOD} \\`;
+
+/**
+ * 侧栏提示：文字加快捷键，从右侧弹出，不挡住当前项。
+ * 触发器必须是 className 为字符串的单个元素：asChild 会把 className 合并成字符串，函数式 className 会被破坏。
+ */
+function SideTooltip({
+  label,
+  shortcut,
+  children,
+}: {
+  label: string;
+  shortcut?: string;
+  children: ReactNode;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent side="right" sideOffset={8}>
+        {label}
+        {shortcut && <kbd className="ml-1.5 opacity-70">{shortcut}</kbd>}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** 侧栏项目入口：名称被截断时才提示完整名称，看得全就不打扰。 */
+function QuickProjectLink({ project }: { project: Project }) {
+  const [truncated, setTruncated] = useState(false);
+  const nameRef = useRef<HTMLSpanElement>(null);
+  const location = useLocation();
+  const to = `/projects/${project.id}`;
+
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <NavLink
+          to={to}
+          className={cn(
+            "flex items-center gap-2 rounded-md px-2.5 py-1 text-xs text-sidebar-foreground/75 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+            location.pathname === to && "bg-sidebar-accent font-medium text-sidebar-accent-foreground",
+          )}
+          onPointerEnter={() => {
+            const name = nameRef.current;
+            setTruncated(name !== null && name.scrollWidth > name.clientWidth);
+          }}
+          onPointerMove={loadProjectHub}
+          onFocus={loadProjectHub}
+          onPointerDown={loadProjectHub}
+        >
+          {project.pinned ? (
+            <Pin className="size-3 shrink-0 text-amber-500" />
+          ) : (
+            <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" />
+          )}
+          <span ref={nameRef} className="truncate">
+            {project.name}
+          </span>
+        </NavLink>
+      </TooltipTrigger>
+      {truncated && (
+        <TooltipContent side="right" sideOffset={8}>
+          {project.name}
+        </TooltipContent>
+      )}
+    </Tooltip>
+  );
+}
 
 /**
  * 三段式工作台的左侧导航与主内容区：220px、可用 Cmd/Ctrl + \ 折叠。
@@ -92,12 +178,35 @@ export function AppShell() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [location.pathname, location.search, navigate, toggleSidebar]);
 
-  const linkClass = ({ isActive }: { isActive: boolean }) =>
+  const linkClass = (isActive: boolean) =>
     cn(
       "relative flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm text-sidebar-foreground/78 transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground",
       isActive && "font-medium text-sidebar-accent-foreground",
       collapsed && "justify-center px-0",
     );
+
+  /** 导航高亮判断与 NavLink 一致：当前路径等于它，或落在它的子路径下。 */
+  const isActivePath = (to: string) =>
+    location.pathname === to || location.pathname.startsWith(`${to}/`);
+
+  const searchButton = (
+    <Button
+      type="button"
+      variant="outline"
+      size={collapsed ? "icon-sm" : "sm"}
+      onClick={() => setCommandPaletteOpen(true)}
+      aria-label="搜索"
+      className={cn("w-full justify-start text-xs text-muted-foreground", collapsed && "justify-center px-0")}
+    >
+      <Search className="size-3.5 shrink-0" />
+      {!collapsed && (
+        <>
+          <span className="flex-1 text-left">搜索</span>
+          <kbd className="rounded bg-muted px-1 py-0.5 text-[10px]">{SHORTCUT_SEARCH}</kbd>
+        </>
+      )}
+    </Button>
+  );
 
   return (
     <div className="flex h-screen overflow-hidden">
@@ -109,88 +218,80 @@ export function AppShell() {
       >
         <div className={cn("flex h-12 items-center border-b", collapsed ? "justify-center" : "px-3")}>
           {!collapsed && <span className="flex-1 text-sm font-semibold tracking-tight">Atlas</span>}
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={toggleSidebar}
-            aria-label={collapsed ? "展开侧边栏" : "折叠侧边栏"}
-            title="折叠 / 展开（Cmd/Ctrl + \）"
+          <SideTooltip
+            label={collapsed ? "展开侧边栏" : "折叠侧边栏"}
+            shortcut={SHORTCUT_SIDEBAR}
           >
-            <PanelLeft className="size-4" />
-          </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={toggleSidebar}
+              aria-label={collapsed ? "展开侧边栏" : "折叠侧边栏"}
+            >
+              <PanelLeft className="size-4" />
+            </Button>
+          </SideTooltip>
         </div>
 
         <div className="p-2 pb-1">
-          <Button
-            type="button"
-            variant="outline"
-            size={collapsed ? "icon-sm" : "sm"}
-            onClick={() => setCommandPaletteOpen(true)}
-            title="全局搜索与命令（Cmd/Ctrl + K）"
-            className={cn("w-full justify-start text-xs text-muted-foreground", collapsed && "justify-center px-0")}
-          >
-            <Search className="size-3.5 shrink-0" />
-            {!collapsed && (
-              <>
-                <span className="flex-1 text-left">搜索 / 命令…</span>
-                <kbd className="rounded bg-muted px-1 py-0.5 text-[10px]">⌘K</kbd>
-              </>
-            )}
-          </Button>
+          {collapsed ? (
+            <SideTooltip label="搜索" shortcut={SHORTCUT_SEARCH}>
+              {searchButton}
+            </SideTooltip>
+          ) : (
+            searchButton
+          )}
         </div>
 
         <nav className="flex flex-col gap-0.5 px-2 py-1">
-          {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
-            <NavLink key={to} to={to} title={label} className={linkClass}>
-              {({ isActive }) => (
-                <>
-                  {isActive && (
-                    <motion.span
-                      layoutId="atlas-nav-active-pill"
-                      transition={{ type: "spring", stiffness: 460, damping: 36 }}
-                      className="pointer-events-none absolute inset-0 rounded-md bg-sidebar-accent shadow-xs"
-                    />
-                  )}
-                  <Icon className="relative z-10 size-4 shrink-0" />
-                  {!collapsed && <span className="relative z-10 truncate">{label}</span>}
-                </>
-              )}
-            </NavLink>
-          ))}
+          {NAV_ITEMS.map(({ to, label, icon: Icon }) => {
+            const isActive = isActivePath(to);
+            const link = (
+              <NavLink key={to} to={to} className={linkClass(isActive)}>
+                {isActive && (
+                  <motion.span
+                    layoutId="atlas-nav-active-pill"
+                    transition={{ type: "spring", stiffness: 460, damping: 36 }}
+                    className="pointer-events-none absolute inset-0 rounded-md bg-sidebar-accent shadow-xs"
+                  />
+                )}
+                <Icon className="relative z-10 size-4 shrink-0" />
+                {!collapsed && <span className="relative z-10 truncate">{label}</span>}
+              </NavLink>
+            );
+            return collapsed ? (
+              <SideTooltip key={to} label={label}>
+                {link}
+              </SideTooltip>
+            ) : (
+              link
+            );
+          })}
         </nav>
 
         {!collapsed && quickProjects.length > 0 && (
           <div className="mt-2 flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto border-t px-2 pt-3">
-            <span className="px-2 text-[11px] font-medium text-muted-foreground">置顶 / 进行中</span>
+            <span className="px-2 text-[11px] font-medium text-muted-foreground">项目</span>
             {quickProjects.map((project) => (
-              <NavLink
-                key={project.id}
-                to={`/projects/${project.id}`}
-                title={project.name}
-                className={({ isActive }) =>
-                  cn(
-                    "flex items-center gap-2 rounded-md px-2.5 py-1 text-xs text-sidebar-foreground/75 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
-                    isActive && "bg-sidebar-accent font-medium text-sidebar-accent-foreground",
-                  )
-                }
-              >
-                {project.pinned ? (
-                  <Pin className="size-3 shrink-0 text-amber-500" />
-                ) : (
-                  <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" />
-                )}
-                <span className="truncate">{project.name}</span>
-              </NavLink>
+              <QuickProjectLink key={project.id} project={project} />
             ))}
           </div>
         )}
         {(collapsed || quickProjects.length === 0) && <div className="flex-1" />}
 
         <div className="border-t p-2">
-          <NavLink to="/settings" title="数据备份与设置" className={linkClass}>
-            <Settings className="size-4 shrink-0" />
-            {!collapsed && <span className="truncate">数据备份与设置</span>}
-          </NavLink>
+          {collapsed ? (
+            <SideTooltip label="设置">
+              <NavLink to="/settings" className={linkClass(isActivePath("/settings"))}>
+                <Settings className="size-4 shrink-0" />
+              </NavLink>
+            </SideTooltip>
+          ) : (
+            <NavLink to="/settings" className={linkClass(isActivePath("/settings"))}>
+              <Settings className="size-4 shrink-0" />
+              <span className="truncate">设置</span>
+            </NavLink>
+          )}
         </div>
       </aside>
 
@@ -198,10 +299,16 @@ export function AppShell() {
         {dirtyErrorEntries.length > 0 && (
           <div className="flex items-center gap-2 border-b border-destructive/30 bg-destructive/10 px-4 py-1.5 text-xs text-destructive">
             <AlertCircle className="size-3.5 shrink-0" />
-            <span className="min-w-0 flex-1 truncate">
-              有 {dirtyErrorEntries.length} 处修改保存失败：
-              {dirtyErrorEntries.map(([id, msg]) => `${id}（${msg}）`).join("；")}
-            </span>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span className="min-w-0 flex-1 truncate">
+                  有 {dirtyErrorEntries.length} 处修改没有保存成功
+                </span>
+              </TooltipTrigger>
+              <TooltipContent side="bottom" align="start" className="max-w-80">
+                {dirtyErrorEntries.map(([, msg]) => msg).join("；")}
+              </TooltipContent>
+            </Tooltip>
             <Button
               type="button"
               size="sm"
@@ -217,6 +324,7 @@ export function AppShell() {
       </main>
 
       <CommandPalette />
+      <TaskDrawer />
     </div>
   );
 }

@@ -87,6 +87,7 @@ function toRawAppError(err: unknown): IpcError {
       case "validation":
       case "not_found":
       case "conflict":
+      case "cancelled":
       case "db":
       case "internal":
         return new IpcError(err.code, err.message);

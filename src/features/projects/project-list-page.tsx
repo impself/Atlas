@@ -40,6 +40,7 @@ import { cn } from "@/lib/utils";
 import { formatShortDate } from "@/lib/labels";
 import { useCreateProject, useProjectCards, useUpdateProject } from "./api";
 import { ImportFolderDialog } from "./import-folder-dialog";
+import { loadProjectHub } from "./load-project-hub";
 import { PROJECT_KIND_LABELS, PROJECT_STATUS_LABELS } from "./project-labels";
 
 type ViewMode = "grid" | "list";
@@ -309,11 +310,14 @@ export function ProjectListPage() {
               <SpotlightItem
                 key={project.id}
                 className="group flex flex-col gap-2.5 p-4"
+                onPointerMove={loadProjectHub}
               >
                 <div className="flex items-start justify-between gap-2">
                   <Link
                     to={`/projects/${project.id}`}
                     className="flex min-w-0 flex-1 items-center gap-1.5 font-medium hover:underline"
+                    onFocus={loadProjectHub}
+                    onPointerDown={loadProjectHub}
                   >
                     {project.pinned && <Pin className="size-3.5 shrink-0 text-amber-500" />}
                     <span className="truncate">{project.name}</span>
@@ -411,9 +415,14 @@ export function ProjectListPage() {
             </thead>
             <tbody className="divide-y">
               {cards.data.map(({ project, skills: badges, pitfall_count, decision_count, harvest_count }) => (
-                <tr key={project.id} className="hover:bg-muted/30">
+                <tr key={project.id} className="hover:bg-muted/30" onPointerMove={loadProjectHub}>
                   <td className="px-4 py-2.5">
-                    <Link to={`/projects/${project.id}`} className="inline-flex items-center gap-1.5 font-medium hover:underline">
+                    <Link
+                      to={`/projects/${project.id}`}
+                      className="inline-flex items-center gap-1.5 font-medium hover:underline"
+                      onFocus={loadProjectHub}
+                      onPointerDown={loadProjectHub}
+                    >
                       {project.pinned && <Pin className="size-3 text-amber-500" />}
                       {project.name}
                     </Link>

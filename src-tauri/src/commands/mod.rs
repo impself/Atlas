@@ -16,6 +16,12 @@ pub mod link;
 pub mod pitfall;
 pub mod project;
 pub mod prompt;
+pub mod reading;
+pub mod reading_ai;
+pub mod reading_h;
+pub mod reading_learning;
+pub mod reading_research;
+pub mod resume;
 pub mod search;
 pub mod skill;
 

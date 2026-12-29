@@ -121,6 +121,12 @@ function runPreFlushHooks(): void {
   }
 }
 
+export function hasPendingEdits(): boolean {
+  // 等待写入期间的新输入可能仍在编辑器内，尚未登记到 pending。
+  runPreFlushHooks();
+  return Object.keys(useDirtyStore.getState().pending).length > 0;
+}
+
 /**
  * 依次把全部未落盘的编辑写出去，返回失败的条目。
  *

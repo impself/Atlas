@@ -43,3 +43,10 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 # AI OpenAI 兼容端点客户端：关闭默认 rustls（避开 Windows MinGW aws-lc-rs），改用系统 native-tls 与代理
 ureq = { version = "3.6", default-features = false, features = ["native-tls", "json", "gzip", "win-system-proxy"] }
 thiserror = "2"
+
+# 以下 crate 已在 Cargo.lock 中锁定（由 Tauri 传递引入，零新增外部下载），供阶段 D-H 阅读馆/导入/流式解析复用
+url = "2.5"
+base64 = "0.23"
+regex = "1.13"
+html5ever = "0.40"
+markup5ever = "0.40"

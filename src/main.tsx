@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import { RouterProvider } from "react-router-dom";
 import { queryClient } from "@/app/query-client";
 import { router } from "@/app/router";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { applyTheme, useUiStore } from "@/stores/ui";
 import "./index.css";
 
@@ -20,7 +21,9 @@ createRoot(rootElement).render(
   <StrictMode>
     <MotionConfig reducedMotion="user">
       <QueryClientProvider client={queryClient}>
-        <RouterProvider router={router} />
+        <TooltipProvider>
+          <RouterProvider router={router} />
+        </TooltipProvider>
       </QueryClientProvider>
     </MotionConfig>
   </StrictMode>,

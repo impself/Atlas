@@ -469,6 +469,25 @@ impl AiService {
         })
     }
 
+    /// 供阅读馆流式客户端读取并校验当前模型配置（兼容基础地址与完整 `/chat/completions` 端点）。
+    pub(crate) fn resolve_runtime_config(&self) -> AppResult<(String, String, String, u32)> {
+        let stored = self.load_stored_checked()?;
+        let (api_key, _) = resolve_api_key(&stored.api_key);
+        let is_local = is_localhost_url(&stored.base_url);
+        if api_key.is_empty() && !is_local {
+            return Err(AppError::Validation(
+                "尚未配置 AI API Key。请前往「设置」填写，或使用本地 Ollama 端点。".into(),
+            ));
+        }
+        let endpoint = normalize_chat_endpoint(&stored.base_url)?;
+        let model = stored.model.trim().to_owned();
+        if model.is_empty() {
+            return Err(AppError::Validation("模型名称不能为空".into()));
+        }
+        let timeout_secs = stored.timeout_secs.clamp(10, 600);
+        Ok((endpoint, api_key, model, timeout_secs))
+    }
+
     /// 供测试确认与数据库路径隔离。
     #[cfg(test)]
     fn config_path(&self) -> &Path {
@@ -552,6 +571,29 @@ fn extract_message_content(value: &serde_json::Value) -> AppResult<String> {
     Err(AppError::Internal(format!(
         "AI 响应缺少有效的 choices[0].message.content 字段（顶层字段：{top_keys}）"
     )))
+}
+
+fn normalize_chat_endpoint(raw: &str) -> AppResult<String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    let parsed =
+        url::Url::parse(trimmed).map_err(|_| AppError::Validation("API 地址格式无效".into()))?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || parsed.host_str().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return Err(AppError::Validation(
+            "API 地址须为 HTTP 或 HTTPS，且不能包含账号凭据、查询参数或片段".into(),
+        ));
+    }
+    let cleaned = parsed.as_str().trim_end_matches('/');
+    if cleaned.ends_with("/chat/completions") {
+        Ok(cleaned.to_owned())
+    } else {
+        Ok(format!("{cleaned}/chat/completions"))
+    }
 }
 
 fn build_ai_agent(timeout: Duration) -> ureq::Agent {
@@ -652,7 +694,7 @@ pub(crate) fn extract_json_block(raw: &str) -> &str {
     }
 }
 
-fn read_safe_doc(path: &Path) -> Option<String> {
+pub(crate) fn read_safe_doc(path: &Path) -> Option<String> {
     let name = path.file_name()?.to_string_lossy().to_ascii_lowercase();
     if name == ".env"
         || name.starts_with(".env.")
@@ -668,7 +710,7 @@ fn read_safe_doc(path: &Path) -> Option<String> {
     fs::read_to_string(path).ok()
 }
 
-fn truncate_chars(text: &str, max_chars: usize) -> String {
+pub(crate) fn truncate_chars(text: &str, max_chars: usize) -> String {
     let mut chars = text.chars();
     let prefix: String = chars.by_ref().take(max_chars).collect();
     if chars.next().is_some() {

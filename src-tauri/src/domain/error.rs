@@ -23,6 +23,9 @@ pub enum AppError {
     /// 数据库访问失败。
     #[error("数据库错误: {0}")]
     Db(String),
+    /// 用户取消或退出中止的任务。
+    #[error("{0}")]
+    Cancelled(String),
     /// 未归入以上类别的内部错误。
     #[error("内部错误: {0}")]
     Internal(String),
@@ -94,6 +97,7 @@ mod tests {
             AppError::NotFound("x".into()),
             AppError::Conflict("x".into()),
             AppError::Db("x".into()),
+            AppError::Cancelled("x".into()),
             AppError::Internal("x".into()),
         ];
         for err in errors {

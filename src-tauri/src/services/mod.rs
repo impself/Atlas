@@ -5,10 +5,12 @@ use rusqlite::{ErrorCode, types::Type};
 use crate::domain::error::AppError;
 
 pub mod ai_service;
+pub mod article_importer;
 pub mod asset_service;
 pub mod backup_service;
 pub mod decision_service;
 pub mod harvest_service;
+pub mod insightlens_import_service;
 pub mod interview_service;
 pub mod kb_service;
 pub mod link_service;
@@ -16,9 +18,17 @@ pub mod pitfall_service;
 pub mod project_import_service;
 pub mod project_service;
 pub mod prompt_service;
+pub mod reading_ai_client;
+pub mod reading_ai_service;
+pub mod reading_learning_service;
+pub mod reading_links_service;
+pub mod reading_research_service;
+pub mod reading_service;
+pub mod resume_variant_service;
 pub mod search_indexer;
 pub mod search_service;
 pub mod skill_service;
+pub mod task_manager;
 
 /// 数据库中出现 Rust 枚举不认识的值时构造统一错误（避免猜默认值掩盖脏数据）。
 pub(crate) fn unknown_db_value(field: &str, value: &str) -> rusqlite::Error {

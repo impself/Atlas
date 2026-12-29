@@ -95,7 +95,7 @@ export function GlobalPitfallsPage() {
             data-quick-create
             value={quickTitle}
             onChange={(e) => setQuickTitle(e.target.value)}
-            placeholder="极速记一条排错记录，回车即建…"
+            placeholder="记一条排错记录，回车新建…"
             aria-label="新踩坑标题"
           />
           <Button type="submit" size="sm" disabled={quickTitle.trim() === "" || createPitfall.isPending}>
@@ -106,7 +106,7 @@ export function GlobalPitfallsPage() {
 
         <select className={SELECT_CLASS} value={projectFilter} onChange={(e) => setProjectFilter(e.target.value)}>
           <option value="">全部项目</option>
-          <option value="__none__">无归属（独立排错）</option>
+          <option value="__none__">不属于任何项目</option>
           {projects.data?.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
@@ -170,7 +170,7 @@ export function GlobalPitfallsPage() {
                 <span className="truncate">{item.title}</span>
               </span>
               <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-                <span>{item.project_name ?? "独立排错"}</span>
+                <span>{item.project_name ?? "不属于任何项目"}</span>
                 <span>· 严重度 {PITFALL_SEVERITY_LABELS[item.severity]}</span>
                 {item.skills.map((s) => (
                   <span key={s.skill_id} className="rounded bg-muted px-1.5 py-0.5">

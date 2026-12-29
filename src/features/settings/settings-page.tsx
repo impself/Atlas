@@ -16,6 +16,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { AiSettingsCard } from "@/features/ai/ai-settings-card";
+import { InsightLensImportCard } from "./insightlens-import-card";
+import { ReadingSettingsCard } from "./reading-settings-card";
 import { callIpc, toIpcError } from "@/lib/ipc";
 import { formatBytes, formatShortDate } from "@/lib/labels";
 import { useUiStore, type ThemeMode } from "@/stores/ui";
@@ -323,6 +325,10 @@ export function SettingsPage() {
           </ul>
         )}
       </section>
+
+      <ReadingSettingsCard />
+
+      <InsightLensImportCard />
 
       <ConfirmDialog
         open={restoreTarget !== null}

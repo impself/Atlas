@@ -315,3 +315,14 @@
 .dark .atlas-prose .hljs-function {
   color: oklch(0.78 0.14 240);
 }
+
+.atlas-quote-highlight {
+  border-radius: 0.375rem;
+  background-color: color-mix(in oklch, oklch(0.84 0.15 90) 35%, transparent);
+  box-shadow: 0 0 0 4px color-mix(in oklch, oklch(0.84 0.15 90) 20%, transparent);
+  transition: background-color 240ms ease, box-shadow 240ms ease;
+}
+.dark .atlas-quote-highlight {
+  background-color: color-mix(in oklch, oklch(0.68 0.15 80) 28%, transparent);
+  box-shadow: 0 0 0 4px color-mix(in oklch, oklch(0.68 0.15 80) 18%, transparent);
+}

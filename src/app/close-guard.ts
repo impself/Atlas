@@ -4,7 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { confirm, message } from "@tauri-apps/plugin-dialog";
 import { commands } from "@/bindings";
 import { toIpcError } from "@/lib/ipc";
-import { flushAllDirty, useDirtyStore, type DirtyEntry } from "@/stores/dirty";
+import { flushAllDirty, hasPendingEdits, useDirtyStore } from "@/stores/dirty";
 
 const DIALOG_TITLE = "有修改未能保存";
 const MAX_FLUSH_ROUNDS = 5;
@@ -13,12 +13,6 @@ const TRAY_QUIT_EVENT = "atlas://request-quit";
 
 function showError(text: string): Promise<unknown> {
   return message(text, { title: DIALOG_TITLE, kind: "error" });
-}
-
-function hasNewDirtyEntries(snapshot: Record<string, DirtyEntry>): boolean {
-  return Object.entries(useDirtyStore.getState().pending).some(
-    ([id, flush]) => snapshot[id] !== flush,
-  );
 }
 
 async function revealWindow(): Promise<void> {
@@ -45,21 +39,10 @@ export function useCloseGuard(): void {
         return;
       }
       const actionLabel = mode === "quit" ? "退出" : "隐藏到托盘";
-      const hasDirty = Object.keys(useDirtyStore.getState().pending).length > 0;
-      if (!hasDirty) {
-        if (mode === "quit") {
-          await appWindow.destroy();
-        } else {
-          await appWindow.hide();
-        }
-        return;
-      }
-
       flushing = true;
       try {
         for (let round = 0; round < MAX_FLUSH_ROUNDS; round += 1) {
-          const snapshot = { ...useDirtyStore.getState().pending };
-          const failures = await flushAllDirty(Object.entries(snapshot));
+          const failures = await flushAllDirty();
           if (failures.length > 0) {
             const notFound = failures.filter(
               ({ error }) => toIpcError(error).code === "not_found",
@@ -89,7 +72,7 @@ export function useCloseGuard(): void {
                 for (const { id } of notFound) {
                   store.discard(id);
                 }
-                if (Object.keys(useDirtyStore.getState().pending).length === 0) {
+                if (!hasPendingEdits()) {
                   if (mode === "quit") {
                     await appWindow.destroy();
                   } else {
@@ -107,8 +90,7 @@ export function useCloseGuard(): void {
             await showError(`有 ${failures.length} 处修改未能保存，暂未${actionLabel}。请处理下方问题后重试。\n${details}`);
             return;
           }
-          // 仅当保存期间未产生新增或更新的脏条目时，才安全隐藏或销毁窗口
-          if (!hasNewDirtyEntries(snapshot)) {
+          if (!hasPendingEdits()) {
             if (mode === "quit") {
               await appWindow.destroy();
             } else {
