@@ -492,6 +492,13 @@
   2. 在 [commands/mod.rs](../src-tauri/src/commands/mod.rs) 与 [lib.rs](../src-tauri/src/lib.rs) 挂载 `AppState::resume_variants` 并注册进 `collect_commands!`，通过 `cargo test` 的 `export_bindings` 自动刷新 [src/bindings.ts](../src/bindings.ts)。
 - **下一步**：Step B.4 落地前端「简历项目描述」多版本标签切换条与「按 JD 生成」弹窗。
 
+## 2026-12-29 — Step B.4：前端多版本「简历项目描述」切换区与「按 JD 生成」弹窗
+
+- **完成事项**：
+  1. [query-keys.ts](../src/lib/query-keys.ts) 与 [resume-variants-api.ts](../src/features/projects/resume-variants-api.ts)：新增多版本简历 React Query Hooks（含 `setQueryData` 同步回写防闪退回滚，以及主版本变化时失效项目详情缓存）。
+  2. [resume-jd-dialog.tsx](../src/features/projects/resume-jd-dialog.tsx)：新增「按岗位 JD 生成 STAR 简历」弹窗，支持填写目标岗位、切换标准大厂版（4 条）/一页纸极简版（3 条）、勾选读取本地仓库文档、生成前自动 flush 项目草稿、展示 JD 匹配关键词/缺口/补测建议、3 套候选版本切换预览与可展开逐条 STAR 拆解、一键复制、改名另存或存为默认主版本。
+  3. [project-resume-section.tsx](../src/features/projects/project-resume-section.tsx) 与 [project-hub-page.tsx](../src/features/projects/project-hub-page.tsx)：升级项目概览页「简历项目描述」区——无版本时兼容既有 `projects.resume_md` 并支持一键转为首个版本；有版本时提供多版本标签切换（切前 flush）、内联改名、三层防丢自动保存、设为默认主版本、JD 诊断折叠区与删除确认，并通过 `onSyncResumeMirror` 同步父级内存 `draft.resume_md` 防止编辑概览其他字段时覆盖主版本。
+
 ## 2026-12-28 — A0.1a：关闭窗口与退出时保存最后一次输入
 
 - [关闭处理](../src/app/close-guard.ts) 每轮调用 `flushAllDirty()`，让编辑器立即提交 Markdown，再读取待保存列表。[hasPendingEdits](../src/stores/dirty.ts) 在写入完成后同步检查编辑器，等待期间新增的文字会进入下一轮保存。
@@ -505,3 +512,12 @@
 - 首页实际请求的 JavaScript 合计从 1,972,243 字节降至 874,027 字节，减少 55.7%。首次加载从 296.4 ms 降至 202.7 ms，重新加载从 129.1 ms 降至 88.2 ms。首次点击项目到编辑器出现从 84.4 ms 增至 131.8 ms。
 - 每轮均验证项目编辑器、侧栏页面地址与标题、返回首页后的项目卡片。文章详情和专题详情的直接访问未单独验证。
 - `pnpm typecheck`、`pnpm lint`、`pnpm build --outDir .startup-check.local/after` 均返回 0。Vite 仍提示部分 JavaScript 文件超过 500 kB。未重新打包桌面安装程序。
+
+## 2026-12-29 — UI.2b：提前加载项目编辑器
+
+- [项目卡片和列表](../src/features/projects/project-list-page.tsx)、[侧栏项目](../src/app/layout.tsx) 与[项目路由](../src/app/router.tsx) 共用 [loadProjectHub](../src/features/projects/load-project-hub.ts)。首次指针移动、链接聚焦或按下时加载代码，进入详情后读取项目数据。
+- Windows 隔离实例 `com.atlas.quitcheck29` 使用同一项目、同版 `bindings.ts` 和同一份页面样式。WebView2 通过本地 Vite 预览服务读取生产构建，禁用 HTTP 缓存。计时从点击到首个 `.ProseMirror` 出现在页面，取中位数。
+- 每版独立启动 4 次。对项目链接连续触发两次 DOM `pointermove`，150 ms 后点击。首次进入编辑器的等待从 173.4 ms 降至 80.65 ms。150 ms 为测试设置的提前量，应用不会主动延迟点击。
+- 每版另测 36 次访问，其中卡片、列表、侧栏聚焦及指针移动共 28 次，提前 150 ms 触发后，点击等待从 101.5 ms 降至 42.1 ms。新版 8 次直接点击均正常进入编辑器，点击前未请求项目详情模块。实际触屏手势未验证。
+- 新版 40 次首页检查均未请求项目详情模块，进入后每次只请求一次。首页 JavaScript 从 874,554 字节变为 874,728 字节。性能样本取自本次路由变更的对照构建，未包含随后并行加入的简历界面。
+- `pnpm typecheck`、`pnpm lint`、`pnpm build --outDir .editor-check.local/after` 均返回 0。未重新打包安装程序。

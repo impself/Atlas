@@ -8,6 +8,7 @@ export const queryKeys = {
     list: () => ["projects", "list"] as const,
     cards: (filter: unknown) => ["projects", "cards", filter] as const,
     detail: (id: string) => ["projects", "detail", id] as const,
+    resumeVariants: (projectId: string) => ["projects", "resume-variants", projectId] as const,
   },
   skills: {
     all: ["skills"] as const,

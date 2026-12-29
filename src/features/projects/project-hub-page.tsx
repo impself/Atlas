@@ -32,8 +32,10 @@ import { useDirtyStore } from "@/stores/dirty";
 import { useDeleteProject, useProjectDetail, useUpdateProject } from "./api";
 import { ExportDialog } from "./export-dialog";
 import { ProjectLearningPanel } from "./project-learning-panel";
+import { ProjectResumeSection } from "./project-resume-section";
 import { PROJECT_KIND_LABELS, PROJECT_STATUS_LABELS } from "./project-labels";
 import { SkillBar } from "./skill-bar";
+import { VisibleProjectEditor } from "./visible-project-editor";
 
 interface ProjectDraft {
   name: string;
@@ -191,7 +193,7 @@ export function ProjectHubPage() {
   }
 
   return (
-    <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-6">
+    <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-6" data-project-editor-scroll>
       <header className="flex flex-col gap-3 border-b pb-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -388,7 +390,7 @@ export function ProjectHubPage() {
                 onClick={() => void copyField("responsibilities", draft.responsibilities_md)}
               />
             </div>
-            <MarkdownEditor
+            <VisibleProjectEditor
               docKey={`project:${projectId}:responsibilities`}
               value={draft.responsibilities_md}
               onChange={(responsibilities_md) => patch({ responsibilities_md })}
@@ -407,7 +409,7 @@ export function ProjectHubPage() {
                   onClick={() => void copyField("intro_short", draft.intro_short_md)}
                 />
               </div>
-              <MarkdownEditor
+              <VisibleProjectEditor
                 docKey={`project:${projectId}:intro_short`}
                 value={draft.intro_short_md}
                 onChange={(intro_short_md) => patch({ intro_short_md })}
@@ -424,7 +426,7 @@ export function ProjectHubPage() {
                   onClick={() => void copyField("intro_long", draft.intro_long_md)}
                 />
               </div>
-              <MarkdownEditor
+              <VisibleProjectEditor
                 docKey={`project:${projectId}:intro_long`}
                 value={draft.intro_long_md}
                 onChange={(intro_long_md) => patch({ intro_long_md })}
@@ -434,23 +436,17 @@ export function ProjectHubPage() {
             </section>
           </div>
 
-          <section className="flex flex-col gap-1.5">
-            <div className="flex items-center justify-between">
-              <Label>简历项目描述（由用户确认维护，可单独复制）</Label>
-              <CopyBtn
-                active={copiedField === "resume"}
-                disabled={draft.resume_md.trim() === ""}
-                onClick={() => void copyField("resume", draft.resume_md)}
-              />
-            </div>
-            <MarkdownEditor
-              docKey={`project:${projectId}:resume`}
-              value={draft.resume_md}
-              onChange={(resume_md) => patch({ resume_md })}
-              placeholder="维护最终粘贴进简历的完整项目描述…"
-              compact
-            />
-          </section>
+          <ProjectResumeSection
+            projectId={projectId}
+            projectName={draft.name}
+            hasLocalRepo={draft.local_repo_path.trim() !== ""}
+            legacyResumeMd={draft.resume_md}
+            onLegacyResumeChange={(resume_md) => patch({ resume_md })}
+            onSyncResumeMirror={(nextMd) =>
+              setDraft((prev) => (prev ? { ...prev, resume_md: nextMd } : prev))
+            }
+            onBeforeGenerate={() => autoSave.flushNow()}
+          />
 
           <ProjectLearningPanel projectId={projectId} />
 
